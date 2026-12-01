@@ -1,0 +1,6 @@
+{
+  "name": "KasKelas — Iuran Sekolah",
+  "description": "Aplikasi pencatatan iuran kelas mingguan, pantau status bayar siswa, serta rekap mingguan dan bulanan otomatis untuk bendahara dan wali kelas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

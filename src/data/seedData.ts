@@ -1,0 +1,376 @@
+import { AppData, Pembayaran, PengaturanIuran, Pengeluaran, RiwayatLog, Siswa } from '../types';
+import { addDays, addWeeks, getMondayOfDate, getTodayString } from '../utils/dateAndFormat';
+
+export const STORAGE_KEY = 'kaskelas_iuran_sekolah_v1';
+
+/**
+ * Menghasilkan data contoh (±12 siswa, 8 minggu mencakup bulan ini & bulan lalu)
+ * agar bendahara bisa langsung mencoba fitur pencatatan, rekap mingguan,
+ * rekap bulanan, kredit lebih bayar, dan perbandingan bulan lalu.
+ */
+export function createSeedData(): AppData {
+  const today = getTodayString();
+  const thisMonday = getMondayOfDate(today);
+  const wMinus1 = addWeeks(thisMonday, -1);
+  const wMinus2 = addWeeks(thisMonday, -2);
+  const wMinus3 = addWeeks(thisMonday, -3);
+  const wMinus4 = addWeeks(thisMonday, -4);
+  const wMinus5 = addWeeks(thisMonday, -5);
+  const wMinus6 = addWeeks(thisMonday, -6);
+  const wMinus7 = addWeeks(thisMonday, -7);
+  const wPlus1 = addWeeks(thisMonday, 1);
+
+  const createdAt = `${wMinus7}T08:00:00.000Z`;
+
+  const siswa: Siswa[] = [
+    {
+      id: 'sis_01',
+      nama: 'Ahmad Fauzan',
+      kelas: '8E',
+      no_absen: '01',
+      aktif: true,
+      tanggal_nonaktif: null,
+      catatan: 'Sering bayar di muka',
+      dibuat_pada: createdAt,
+    },
+    {
+      id: 'sis_02',
+      nama: 'Aisyah Putri Rahmawati',
+      kelas: '8E',
+      no_absen: '02',
+      aktif: true,
+      tanggal_nonaktif: null,
+      catatan: '',
+      dibuat_pada: createdAt,
+    },
+    {
+      id: 'sis_03',
+      nama: 'Bagas Pratama',
+      kelas: '8E',
+      no_absen: '03',
+      aktif: true,
+      tanggal_nonaktif: null,
+      catatan: 'Kadang mencicil di hari Jumat',
+      dibuat_pada: createdAt,
+    },
+    {
+      id: 'sis_04',
+      nama: 'Citra Dewi Lestari',
+      kelas: '8E',
+      no_absen: '04',
+      aktif: true,
+      tanggal_nonaktif: null,
+      catatan: '',
+      dibuat_pada: createdAt,
+    },
+    {
+      id: 'sis_05',
+      nama: 'Dimas Aditya Nugroho',
+      kelas: '8E',
+      no_absen: '05',
+      aktif: true,
+      tanggal_nonaktif: null,
+      catatan: 'Perlu pengingat ke orang tua',
+      dibuat_pada: createdAt,
+    },
+    {
+      id: 'sis_06',
+      nama: 'Eka Sari Wulandari',
+      kelas: '8E',
+      no_absen: '06',
+      aktif: true,
+      tanggal_nonaktif: null,
+      catatan: '',
+      dibuat_pada: createdAt,
+    },
+    {
+      id: 'sis_07',
+      nama: 'Farhan Ramadhan',
+      kelas: '8E',
+      no_absen: '07',
+      aktif: true,
+      tanggal_nonaktif: null,
+      catatan: 'Ada saldo kelebihan bayar',
+      dibuat_pada: createdAt,
+    },
+    {
+      id: 'sis_08',
+      nama: 'Gita Permata Sari',
+      kelas: '8E',
+      no_absen: '08',
+      aktif: true,
+      tanggal_nonaktif: null,
+      catatan: '',
+      dibuat_pada: createdAt,
+    },
+    {
+      id: 'sis_09',
+      nama: 'Hendra Wijaya',
+      kelas: '8E',
+      no_absen: '09',
+      aktif: true,
+      tanggal_nonaktif: null,
+      catatan: '',
+      dibuat_pada: createdAt,
+    },
+    {
+      id: 'sis_10',
+      nama: 'Indah Kusuma Wardani',
+      kelas: '8E',
+      no_absen: '10',
+      aktif: true,
+      tanggal_nonaktif: null,
+      catatan: '',
+      dibuat_pada: createdAt,
+    },
+    {
+      id: 'sis_11',
+      nama: 'Kevin Mahendra',
+      kelas: '8E',
+      no_absen: '11',
+      aktif: true,
+      tanggal_nonaktif: null,
+      catatan: '',
+      dibuat_pada: createdAt,
+    },
+    {
+      id: 'sis_12',
+      nama: 'Luthfi Hakim',
+      kelas: '8E',
+      no_absen: '12',
+      aktif: false,
+      tanggal_nonaktif: wMinus1,
+      catatan: 'Pindah sekolah sejak minggu lalu',
+      dibuat_pada: createdAt,
+    },
+  ];
+
+  const pengaturan: PengaturanIuran[] = [
+    {
+      id: 'cfg_initial',
+      nominal_iuran: 5000,
+      berlaku_mulai: '2020-01-01',
+    },
+  ];
+
+  const pembayaran: Pembayaran[] = [];
+  let seq = 1;
+  const addPay = (
+    siswaId: string,
+    mingguMulai: string,
+    jumlah: number,
+    status: 'lunas' | 'sebagian',
+    offsetDays = 1,
+    catatan = ''
+  ) => {
+    const tgl = addDays(mingguMulai, offsetDays);
+    const iso = `${tgl}T09:15:00.000Z`;
+    pembayaran.push({
+      id: `pay_${seq++}`,
+      siswa_id: siswaId,
+      minggu_mulai: mingguMulai,
+      jumlah,
+      status,
+      tanggal_bayar: tgl,
+      catatan,
+      dibuat_pada: iso,
+      diubah_pada: iso,
+    });
+  };
+
+  // Bulan lalu (4 minggu: wMinus7 .. wMinus4) — mayoritas lunas untuk perbandingan bulan lalu
+  const prevWeeks = [wMinus7, wMinus6, wMinus5, wMinus4];
+  for (const w of prevWeeks) {
+    for (const s of siswa) {
+      if (s.id === 'sis_05' && w === wMinus4) {
+        addPay(s.id, w, 3000, 'sebagian', 3, 'Baru bawa Rp 3.000');
+      } else if (s.id === 'sis_09' && w === wMinus5) {
+        // Belum bayar pada minggu tersebut
+      } else {
+        addPay(s.id, w, 5000, 'lunas', 1);
+      }
+    }
+  }
+
+  // 3 minggu terakhir + minggu berjalan (wMinus3, wMinus2, wMinus1, thisMonday)
+  // Ahmad Fauzan: lunas semua + bayar di muka sampai minggu depan
+  [wMinus3, wMinus2, wMinus1, thisMonday, wPlus1].forEach((w, i) =>
+    addPay('sis_01', w, 5000, 'lunas', 0, i >= 3 ? 'Bayar di muka (2 minggu)' : '')
+  );
+
+  // Aisyah, Citra, Gita, Indah: lunas semua 4 minggu
+  for (const sid of ['sis_02', 'sis_04', 'sis_08', 'sis_10']) {
+    for (const w of [wMinus3, wMinus2, wMinus1, thisMonday]) {
+      addPay(sid, w, 5000, 'lunas', 1);
+    }
+  }
+
+  // Bagas Pratama: lunas w-3 & w-2, sebagian di w-1 (Rp 3.000), sebagian di minggu ini (Rp 2.000)
+  addPay('sis_03', wMinus3, 5000, 'lunas', 2);
+  addPay('sis_03', wMinus2, 5000, 'lunas', 2);
+  addPay('sis_03', wMinus1, 3000, 'sebagian', 4, 'Cicilan pertama');
+  addPay('sis_03', thisMonday, 2000, 'sebagian', 1, 'Sisa menyusul hari Jumat');
+
+  // Dimas Aditya: lunas w-3, belum bayar w-2, w-1, minggu ini (top tunggakan)
+  addPay('sis_05', wMinus3, 5000, 'lunas', 2);
+
+  // Eka Sari: lunas w-3, w-2, w-1; belum bayar minggu ini
+  addPay('sis_06', wMinus3, 5000, 'lunas', 1);
+  addPay('sis_06', wMinus2, 5000, 'lunas', 1);
+  addPay('sis_06', wMinus1, 5000, 'lunas', 2);
+
+  // Farhan Ramadhan: lunas w-3, bayar Rp 10.000 di w-2 (lebih Rp 5.000 jadi kredit untuk w-1!), bayar Rp 3.000 di minggu ini
+  addPay('sis_07', wMinus3, 5000, 'lunas', 1);
+  addPay('sis_07', wMinus2, 10000, 'lunas', 1, 'Bayar Rp 10.000 (kelebihan Rp 5.000 untuk minggu berikutnya)');
+  addPay('sis_07', thisMonday, 3000, 'sebagian', 2, 'Kurang Rp 2.000');
+
+  // Hendra Wijaya: lunas w-3 & w-2, sebagian w-1 (Rp 2.500), belum minggu ini
+  addPay('sis_09', wMinus3, 5000, 'lunas', 2);
+  addPay('sis_09', wMinus2, 5000, 'lunas', 2);
+  addPay('sis_09', wMinus1, 2500, 'sebagian', 3, 'Baru setengah');
+
+  // Kevin Mahendra: lunas w-3, w-2, w-1; belum minggu ini
+  addPay('sis_11', wMinus3, 5000, 'lunas', 1);
+  addPay('sis_11', wMinus2, 5000, 'lunas', 2);
+  addPay('sis_11', wMinus1, 5000, 'lunas', 1);
+
+  // Luthfi Hakim (nonaktif sejak wMinus1): tetap punya riwayat lunas di w-3 & w-2
+  addPay('sis_12', wMinus3, 5000, 'lunas', 1);
+  addPay('sis_12', wMinus2, 5000, 'lunas', 1);
+
+  const pengeluaran: Pengeluaran[] = [
+    {
+      id: 'exp_1',
+      tanggal: addDays(wMinus4, 2),
+      keterangan: 'Pembelian spidol papan tulis (3 pcs) & penghapus',
+      kategori: 'Perlengkapan Kelas',
+      jumlah: 28000,
+      penanggung_jawab: 'Ibu Ratna (Bendahara)',
+      catatan: 'Nota toko ATK sekolah',
+      dibuat_pada: `${addDays(wMinus4, 2)}T10:30:00.000Z`,
+      diubah_pada: `${addDays(wMinus4, 2)}T10:30:00.000Z`,
+    },
+    {
+      id: 'exp_2',
+      tanggal: addDays(wMinus2, 3),
+      keterangan: 'Pembelian sapu ijuk, kemoceng & cairan pel kelas',
+      kategori: 'Kebersihan',
+      jumlah: 42000,
+      penanggung_jawab: 'Sekretaris Kelas',
+      catatan: 'Persiapan lomba kebersihan kelas',
+      dibuat_pada: `${addDays(wMinus2, 3)}T11:00:00.000Z`,
+      diubah_pada: `${addDays(wMinus2, 3)}T11:00:00.000Z`,
+    },
+    {
+      id: 'exp_3',
+      tanggal: addDays(wMinus1, 1),
+      keterangan: 'Fotokopi lembar latihan soal Matematika',
+      kategori: 'Fotokopi & ATK',
+      jumlah: 24000,
+      penanggung_jawab: 'Ibu Ratna (Bendahara)',
+      catatan: '12 siswa × 4 lembar',
+      dibuat_pada: `${addDays(wMinus1, 1)}T09:45:00.000Z`,
+      diubah_pada: `${addDays(wMinus1, 1)}T09:45:00.000Z`,
+    },
+    {
+      id: 'exp_4',
+      tanggal: addDays(thisMonday, 1),
+      keterangan: 'Bingkisan jenguk teman kelas yang sakit',
+      kategori: 'Sosial & Jenguk',
+      jumlah: 50000,
+      penanggung_jawab: 'Wali Kelas & Perwakilan Siswa',
+      catatan: 'Buah dan susu kotak',
+      dibuat_pada: `${addDays(thisMonday, 1)}T13:15:00.000Z`,
+      diubah_pada: `${addDays(thisMonday, 1)}T13:15:00.000Z`,
+    },
+  ];
+
+  const riwayat: RiwayatLog[] = [
+    {
+      id: 'log_1',
+      aksi: 'Inisialisasi Data',
+      detail: 'Data awal Kelas 8E dimuat dengan 12 siswa (11 aktif, 1 nonaktif), nominal Rp 5.000/minggu, dan 4 contoh pengeluaran kas.',
+      pelaku: 'Bendahara Kelas',
+      waktu: new Date().toISOString(),
+    },
+  ];
+
+  return {
+    version: 1,
+    profil: {
+      nama_kelas: 'Kelas 8E',
+      nama_bendahara: 'Ibu Ratna (Bendahara)',
+      pin: null,
+      theme: 'light',
+    },
+    siswa,
+    pembayaran,
+    pengeluaran,
+    pengaturan,
+    riwayat,
+  };
+}
+
+/** Memvalidasi dan menormalisasi objek AppData (untuk localStorage & pemulihan cadangan JSON) */
+export function normalizeAppData(
+  parsed: Partial<AppData> | null | undefined
+): AppData | null {
+  if (
+    !parsed ||
+    !Array.isArray(parsed.siswa) ||
+    !Array.isArray(parsed.pembayaran) ||
+    !Array.isArray(parsed.pengaturan)
+  ) {
+    return null;
+  }
+
+  return {
+    version: parsed.version ?? 1,
+    profil: {
+      nama_kelas: parsed.profil?.nama_kelas || 'Kelas 8E',
+      nama_bendahara: parsed.profil?.nama_bendahara || 'Bendahara Kelas',
+      pin: parsed.profil?.pin ?? null,
+      theme: parsed.profil?.theme === 'dark' ? 'dark' : 'light',
+      googleSheet: parsed.profil?.googleSheet ?? null,
+    },
+    siswa: parsed.siswa.map((s) => ({
+      ...s,
+      kelas: typeof s.kelas === 'string' ? s.kelas : '8E',
+    })),
+    pembayaran: parsed.pembayaran,
+    pengeluaran: Array.isArray(parsed.pengeluaran) ? parsed.pengeluaran : [],
+    pengaturan:
+      parsed.pengaturan.length > 0
+        ? parsed.pengaturan
+        : [{ id: 'cfg_default', nominal_iuran: 5000, berlaku_mulai: '2020-01-01' }],
+    riwayat: Array.isArray(parsed.riwayat) ? parsed.riwayat : [],
+  };
+}
+
+export function loadAppData(): AppData {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      const seed = createSeedData();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
+      return seed;
+    }
+    const normalized = normalizeAppData(JSON.parse(raw) as Partial<AppData>);
+    if (!normalized) {
+      const seed = createSeedData();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
+      return seed;
+    }
+    return normalized;
+  } catch {
+    return createSeedData();
+  }
+}
+
+export function saveAppData(data: AppData): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    // Abaikan jika kuota penyimpanan penuh
+  }
+}
