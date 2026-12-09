@@ -56,6 +56,7 @@ import { PaymentModal } from './components/PaymentModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { PinLockScreen } from './components/PinLockScreen';
+import { hashPin, isHashedPin } from './utils/pinSecurity';
 import { MobileMenuBar, Sidebar } from './components/Sidebar';
 import { Toast, ToastMessage } from './components/Toast';
 
@@ -752,10 +753,11 @@ export default function App() {
     );
   };
 
-  const handleSetPin = (newPin: string | null) => {
+  const handleSetPin = async (newPin: string | null) => {
+    const storedPin = newPin ? await hashPin(newPin) : null;
     setData((prev) => ({
       ...prev,
-      profil: { ...prev.profil, pin: newPin },
+      profil: { ...prev.profil, pin: storedPin },
       riwayat: appendLog(
         prev,
         newPin ? 'Aktifkan PIN' : 'Nonaktifkan PIN',
@@ -795,7 +797,7 @@ export default function App() {
       open: true,
       title: 'Muat ulang data contoh?',
       description:
-        'Data saat ini akan diganti dengan contoh 12 siswa dan 8 minggu transaksi agar fitur rekap bisa langsung dicoba.',
+        'Data lokal aplikasi akan diganti dengan 12 siswa dan transaksi simulasi anonim. Ini tidak menghapus salinan di Google Sheets, file cadangan, atau data browser lain.',
       confirmLabel: 'Muat Data Contoh',
       variant: 'primary',
       onConfirm: () => {
@@ -806,7 +808,7 @@ export default function App() {
         setSelectedMonth(getCurrentMonthString());
         setConfirmState(null);
         setSettingsOpen(false);
-        notify('success', 'Data contoh 12 siswa berhasil dimuat.');
+        notify('success', 'Data simulasi anonim berhasil dimuat.');
       },
     });
   };
@@ -816,7 +818,7 @@ export default function App() {
       open: true,
       title: 'Kosongkan seluruh data?',
       description:
-        'Semua daftar siswa, catatan pembayaran, dan pengeluaran kas akan dihapus agar Anda bisa memulai dari awal. Pastikan sudah mengunduh cadangan JSON bila diperlukan.',
+        'Daftar siswa, catatan pembayaran, pengeluaran, dan riwayat lokal akan dihapus agar Anda bisa memulai dari awal. Ini tidak menghapus Google Sheets tertaut, file cadangan, atau data browser lain. Pastikan cadangan aman sebelum melanjutkan.',
       confirmLabel: 'Ya, Kosongkan Data',
       variant: 'danger',
       onConfirm: () => {
@@ -825,11 +827,7 @@ export default function App() {
           siswa: [],
           pembayaran: [],
           pengeluaran: [],
-          riwayat: appendLog(
-            prev,
-            'Kosongkan Data',
-            'Seluruh data siswa, pembayaran, dan pengeluaran dikosongkan untuk memulai kelas baru.'
-          ),
+          riwayat: [],
         }));
         setConfirmState(null);
         setSettingsOpen(false);
@@ -1021,7 +1019,7 @@ export default function App() {
       open: true,
       title: 'Hubungkan & Siapkan Tab Database?',
       description:
-        'Aplikasi akan memeriksa spreadsheet tersebut, menambahkan tab Siswa, Pembayaran, Rekap Mingguan, Rekap Bulanan, dan Cashflow jika belum ada, lalu menuliskan data aplikasi saat ini ke tab tersebut.',
+        'Aplikasi akan menambahkan tab yang belum ada dan mengosongkan seluruh data pada tab bernama Siswa, Pembayaran, Rekap Mingguan, Rekap Bulanan, dan Cashflow, lalu menulis data lokal. Gunakan hanya spreadsheet khusus KasKelas; buat salinan cadangan dan periksa izin berbagi sebelum melanjutkan.',
       confirmLabel: 'Hubungkan & Sinkronkan',
       variant: 'primary',
       onConfirm: async () => {
@@ -1077,8 +1075,8 @@ export default function App() {
     if (!sheet) return;
     setConfirmState({
       open: true,
-      title: 'Sinkronkan Data ke Google Sheets?',
-      description: `Tab Siswa (${data.siswa.length} siswa), Pembayaran (${data.pembayaran.length} transaksi), Rekap Mingguan, Rekap Bulanan, dan Cashflow (${data.pengeluaran.length} pengeluaran) di "${sheet.spreadsheetTitle}" akan diperbarui sesuai data aplikasi saat ini.`,
+      title: 'Ganti data di Google Sheets?',
+      description: `PERINGATAN: seluruh isi kolom yang digunakan pada tab Siswa, Pembayaran, Rekap Mingguan, Rekap Bulanan, dan Cashflow di "${sheet.spreadsheetTitle}" akan dihapus lalu diganti dengan data lokal (${data.siswa.length} siswa, ${data.pembayaran.length} pembayaran, ${data.pengeluaran.length} pengeluaran). Buat salinan spreadsheet sebelum melanjutkan. Gunakan hanya spreadsheet khusus KasKelas.`,
       confirmLabel: 'Ya, Perbarui Google Sheets',
       variant: 'primary',
       onConfirm: async () => {
@@ -1163,7 +1161,14 @@ export default function App() {
       <PinLockScreen
         namaKelas={data.profil.nama_kelas}
         expectedPin={data.profil.pin}
-        onUnlock={() => setIsLocked(false)}
+        onUnlock={(enteredPin) => {
+          setIsLocked(false);
+          if (data.profil.pin && !isHashedPin(data.profil.pin)) {
+            void handleSetPin(enteredPin).catch(() =>
+              notify('error', 'PIN lama terbuka, tetapi peningkatan hash gagal. Perbarui PIN di Pengaturan.')
+            );
+          }
+        }}
       />
     );
   }
