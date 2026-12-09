@@ -8,7 +8,8 @@ import {
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-export const SCOPES = ['https://www.googleapis.com/auth/spreadsheets'];
+// Narrow scope: only spreadsheets the user has explicitly opened with this app.
+export const SCOPES = ['https://www.googleapis.com/auth/spreadsheets.currentonly'];
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 const auth = getAuth(app);
