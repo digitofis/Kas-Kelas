@@ -155,7 +155,7 @@ export function GoogleSheetsPanel({
                 <strong className="text-slate-800 dark:text-slate-200">
                   Siswa, Pembayaran, Rekap Mingguan, Rekap Bulanan, dan Cashflow
                 </strong>
-                . Setiap data siswa, catatan iuran mingguan, pengeluaran, dan rekap dapat langsung disinkronkan antara aplikasi dan Google Sheets.
+                . Sinkronisasi dapat menimpa isi tab database yang dipilih. Gunakan spreadsheet khusus aplikasi, batasi berbagi, dan simpan cadangan sebelum sinkronisasi; hindari data pribadi anak yang tidak diperlukan.
               </div>
               {googleSheet && (
                 <button
@@ -221,7 +221,7 @@ export function GoogleSheetsPanel({
                       Hubungkan Spreadsheet yang Sudah Ada
                     </h3>
                     <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                      Tempel tautan URL Google Sheets atau Spreadsheet ID yang sudah Anda miliki.
+                      Tempel tautan Google Sheets yang memang ingin diakses aplikasi. Saat menghubungkan, data aplikasi akan ditulis ke tab database dengan nama yang sama; gunakan sheet kosong/khusus dan buat cadangan dahulu.
                     </p>
                   </div>
                   <div className="flex flex-col sm:flex-row gap-2">

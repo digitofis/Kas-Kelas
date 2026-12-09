@@ -2,6 +2,7 @@ import { AppData, Pembayaran, PengaturanIuran, Pengeluaran, RiwayatLog, Siswa } 
 import { addDays, addWeeks, getMondayOfDate, getTodayString } from '../utils/dateAndFormat';
 
 export const STORAGE_KEY = 'kaskelas_iuran_sekolah_v1';
+const DEMO_FLAG_KEY = 'kaskelas_demo_data_v1';
 
 /**
  * Menghasilkan data contoh (±12 siswa, 8 minggu mencakup bulan ini & bulan lalu)
@@ -21,22 +22,23 @@ export function createSeedData(): AppData {
   const wPlus1 = addWeeks(thisMonday, 1);
 
   const createdAt = `${wMinus7}T08:00:00.000Z`;
+  const useDemoData = import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_DATA === 'true';
 
   const siswa: Siswa[] = [
     {
       id: 'sis_01',
-      nama: 'Ahmad Fauzan',
-      kelas: '8E',
+      nama: 'Contoh Siswa 01',
+      kelas: 'Kelas Contoh',
       no_absen: '01',
       aktif: true,
       tanggal_nonaktif: null,
-      catatan: 'Sering bayar di muka',
+      catatan: '',
       dibuat_pada: createdAt,
     },
     {
       id: 'sis_02',
-      nama: 'Aisyah Putri Rahmawati',
-      kelas: '8E',
+      nama: 'Contoh Siswa 02',
+      kelas: 'Kelas Contoh',
       no_absen: '02',
       aktif: true,
       tanggal_nonaktif: null,
@@ -45,18 +47,18 @@ export function createSeedData(): AppData {
     },
     {
       id: 'sis_03',
-      nama: 'Bagas Pratama',
-      kelas: '8E',
+      nama: 'Contoh Siswa 03',
+      kelas: 'Kelas Contoh',
       no_absen: '03',
       aktif: true,
       tanggal_nonaktif: null,
-      catatan: 'Kadang mencicil di hari Jumat',
+      catatan: '',
       dibuat_pada: createdAt,
     },
     {
       id: 'sis_04',
-      nama: 'Citra Dewi Lestari',
-      kelas: '8E',
+      nama: 'Contoh Siswa 04',
+      kelas: 'Kelas Contoh',
       no_absen: '04',
       aktif: true,
       tanggal_nonaktif: null,
@@ -65,18 +67,18 @@ export function createSeedData(): AppData {
     },
     {
       id: 'sis_05',
-      nama: 'Dimas Aditya Nugroho',
-      kelas: '8E',
+      nama: 'Contoh Siswa 05',
+      kelas: 'Kelas Contoh',
       no_absen: '05',
       aktif: true,
       tanggal_nonaktif: null,
-      catatan: 'Perlu pengingat ke orang tua',
+      catatan: '',
       dibuat_pada: createdAt,
     },
     {
       id: 'sis_06',
-      nama: 'Eka Sari Wulandari',
-      kelas: '8E',
+      nama: 'Contoh Siswa 06',
+      kelas: 'Kelas Contoh',
       no_absen: '06',
       aktif: true,
       tanggal_nonaktif: null,
@@ -85,18 +87,18 @@ export function createSeedData(): AppData {
     },
     {
       id: 'sis_07',
-      nama: 'Farhan Ramadhan',
-      kelas: '8E',
+      nama: 'Contoh Siswa 07',
+      kelas: 'Kelas Contoh',
       no_absen: '07',
       aktif: true,
       tanggal_nonaktif: null,
-      catatan: 'Ada saldo kelebihan bayar',
+      catatan: '',
       dibuat_pada: createdAt,
     },
     {
       id: 'sis_08',
-      nama: 'Gita Permata Sari',
-      kelas: '8E',
+      nama: 'Contoh Siswa 08',
+      kelas: 'Kelas Contoh',
       no_absen: '08',
       aktif: true,
       tanggal_nonaktif: null,
@@ -105,8 +107,8 @@ export function createSeedData(): AppData {
     },
     {
       id: 'sis_09',
-      nama: 'Hendra Wijaya',
-      kelas: '8E',
+      nama: 'Contoh Siswa 09',
+      kelas: 'Kelas Contoh',
       no_absen: '09',
       aktif: true,
       tanggal_nonaktif: null,
@@ -115,8 +117,8 @@ export function createSeedData(): AppData {
     },
     {
       id: 'sis_10',
-      nama: 'Indah Kusuma Wardani',
-      kelas: '8E',
+      nama: 'Contoh Siswa 10',
+      kelas: 'Kelas Contoh',
       no_absen: '10',
       aktif: true,
       tanggal_nonaktif: null,
@@ -125,8 +127,8 @@ export function createSeedData(): AppData {
     },
     {
       id: 'sis_11',
-      nama: 'Kevin Mahendra',
-      kelas: '8E',
+      nama: 'Contoh Siswa 11',
+      kelas: 'Kelas Contoh',
       no_absen: '11',
       aktif: true,
       tanggal_nonaktif: null,
@@ -135,12 +137,12 @@ export function createSeedData(): AppData {
     },
     {
       id: 'sis_12',
-      nama: 'Luthfi Hakim',
-      kelas: '8E',
+      nama: 'Contoh Siswa 12',
+      kelas: 'Kelas Contoh',
       no_absen: '12',
       aktif: false,
       tanggal_nonaktif: wMinus1,
-      catatan: 'Pindah sekolah sejak minggu lalu',
+      catatan: '',
       dibuat_pada: createdAt,
     },
   ];
@@ -193,7 +195,7 @@ export function createSeedData(): AppData {
   }
 
   // 3 minggu terakhir + minggu berjalan (wMinus3, wMinus2, wMinus1, thisMonday)
-  // Ahmad Fauzan: lunas semua + bayar di muka sampai minggu depan
+  // Contoh Siswa 01: lunas semua + bayar di muka sampai minggu depan
   [wMinus3, wMinus2, wMinus1, thisMonday, wPlus1].forEach((w, i) =>
     addPay('sis_01', w, 5000, 'lunas', 0, i >= 3 ? 'Bayar di muka (2 minggu)' : '')
   );
@@ -275,11 +277,11 @@ export function createSeedData(): AppData {
     {
       id: 'exp_4',
       tanggal: addDays(thisMonday, 1),
-      keterangan: 'Bingkisan jenguk teman kelas yang sakit',
+      keterangan: 'Contoh pengeluaran kegiatan kelas',
       kategori: 'Sosial & Jenguk',
       jumlah: 50000,
       penanggung_jawab: 'Wali Kelas & Perwakilan Siswa',
-      catatan: 'Buah dan susu kotak',
+      catatan: 'Data simulasi; bukan transaksi nyata',
       dibuat_pada: `${addDays(thisMonday, 1)}T13:15:00.000Z`,
       diubah_pada: `${addDays(thisMonday, 1)}T13:15:00.000Z`,
     },
@@ -289,7 +291,7 @@ export function createSeedData(): AppData {
     {
       id: 'log_1',
       aksi: 'Inisialisasi Data',
-      detail: 'Data awal Kelas 8E dimuat dengan 12 siswa (11 aktif, 1 nonaktif), nominal Rp 5.000/minggu, dan 4 contoh pengeluaran kas.',
+      detail: 'Data simulasi anonim dimuat untuk latihan. Seluruh nama dan transaksi adalah contoh fiktif.',
       pelaku: 'Bendahara Kelas',
       waktu: new Date().toISOString(),
     },
@@ -298,16 +300,16 @@ export function createSeedData(): AppData {
   return {
     version: 1,
     profil: {
-      nama_kelas: 'Kelas 8E',
-      nama_bendahara: 'Ibu Ratna (Bendahara)',
+      nama_kelas: 'Kelas Contoh',
+      nama_bendahara: 'Bendahara Contoh',
       pin: null,
       theme: 'light',
     },
-    siswa,
-    pembayaran,
-    pengeluaran,
+    siswa: useDemoData ? siswa : [],
+    pembayaran: useDemoData ? pembayaran : [],
+    pengeluaran: useDemoData ? pengeluaran : [],
     pengaturan,
-    riwayat,
+    riwayat: useDemoData ? riwayat : [],
   };
 }
 
@@ -327,7 +329,7 @@ export function normalizeAppData(
   return {
     version: parsed.version ?? 1,
     profil: {
-      nama_kelas: parsed.profil?.nama_kelas || 'Kelas 8E',
+      nama_kelas: parsed.profil?.nama_kelas || 'Kelas Contoh',
       nama_bendahara: parsed.profil?.nama_bendahara || 'Bendahara Kelas',
       pin: parsed.profil?.pin ?? null,
       theme: parsed.profil?.theme === 'dark' ? 'dark' : 'light',
@@ -335,7 +337,7 @@ export function normalizeAppData(
     },
     siswa: parsed.siswa.map((s) => ({
       ...s,
-      kelas: typeof s.kelas === 'string' ? s.kelas : '8E',
+      kelas: typeof s.kelas === 'string' ? s.kelas : 'Kelas Contoh',
     })),
     pembayaran: parsed.pembayaran,
     pengeluaran: Array.isArray(parsed.pengeluaran) ? parsed.pengeluaran : [],
@@ -352,14 +354,29 @@ export function loadAppData(): AppData {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
       const seed = createSeedData();
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
-      return seed;
+      if (import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_DATA === 'true') {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
+        localStorage.setItem(DEMO_FLAG_KEY, 'true');
+        return seed;
+      }
+      const blank = { ...seed, siswa: [], pembayaran: [], pengeluaran: [], riwayat: [] };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(blank));
+      localStorage.removeItem(DEMO_FLAG_KEY);
+      return blank;
     }
     const normalized = normalizeAppData(JSON.parse(raw) as Partial<AppData>);
     if (!normalized) {
       const seed = createSeedData();
       localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
       return seed;
+    }
+    // Old releases may have populated identifiable-looking demo records. Reset once
+    // on production upgrade only when the app itself marked them as demo data.
+    if (!import.meta.env.DEV && localStorage.getItem(DEMO_FLAG_KEY) === 'true') {
+      const blank = { ...normalized, siswa: [], pembayaran: [], pengeluaran: [], riwayat: [] };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(blank));
+      localStorage.removeItem(DEMO_FLAG_KEY);
+      return blank;
     }
     return normalized;
   } catch {

@@ -1,21 +1,27 @@
 import React, { useState } from 'react';
 import { Lock, ArrowRight } from 'lucide-react';
+import { verifyPin } from '../utils/pinSecurity';
 
 interface PinLockScreenProps {
   namaKelas: string;
   expectedPin: string;
-  onUnlock: () => void;
+  onUnlock: (enteredPin: string) => void;
 }
 
 export function PinLockScreen({ namaKelas, expectedPin, onUnlock }: PinLockScreenProps) {
   const [input, setInput] = useState('');
   const [error, setError] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [isChecking, setIsChecking] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (input.trim() === expectedPin) {
+    setIsChecking(true);
+    const valid = await verifyPin(input.trim(), expectedPin);
+    setIsChecking(false);
+    if (valid) {
       setError('');
-      onUnlock();
+      onUnlock(input.trim());
     } else {
       setError('PIN yang dimasukkan tidak sesuai. Silakan coba lagi.');
       setInput('');
@@ -66,10 +72,10 @@ export function PinLockScreen({ namaKelas, expectedPin, onUnlock }: PinLockScree
 
           <button
             type="submit"
-            disabled={input.length < 4}
+            disabled={input.length < 4 || isChecking}
             className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
           >
-            <span>Buka Aplikasi</span>
+            <span>{isChecking ? 'Memeriksa…' : 'Buka Aplikasi'}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>

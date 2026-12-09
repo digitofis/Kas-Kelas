@@ -34,7 +34,7 @@ interface SettingsModalProps {
   onUpdateProfil: (namaKelas: string, namaBendahara: string) => void;
   onUpdateNominal: (newNominal: number, berlakuMulai: string) => void;
   onToggleTheme: () => void;
-  onSetPin: (newPin: string | null) => void;
+  onSetPin: (newPin: string | null) => Promise<void>;
   onLockNow: () => void;
   onRestoreBackup: (restored: AppData) => void;
   onRequestResetSeed: () => void;
@@ -110,9 +110,12 @@ export function SettingsModal({
       return;
     }
     setPinError('');
-    onSetPin(pinInput);
-    setPinInput('');
-    setPinConfirm('');
+    void onSetPin(pinInput).then(() => {
+      setPinInput('');
+      setPinConfirm('');
+    }).catch((error: unknown) => {
+      setPinError(error instanceof Error ? error.message : 'PIN gagal disimpan.');
+    });
   };
 
   const handleExportJson = () => {
@@ -401,7 +404,7 @@ export function SettingsModal({
                   Kunci PIN Bendahara (Opsional)
                 </h3>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Aktifkan PIN 4–6 angka untuk melindungi catatan iuran jika perangkat dipakai bersama.
+                  PIN disimpan sebagai hash PBKDF2, tetapi hanya mengunci tampilan pada perangkat ini; karena tersimpan di browser, ini bukan autentikasi kuat dan tidak melindungi data dari pengguna teknis/perangkat yang sudah dibuka. Jangan gunakan sebagai perlindungan untuk data siswa sensitif.
                 </p>
               </div>
 
@@ -425,7 +428,7 @@ export function SettingsModal({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onSetPin(null)}
+                      onClick={() => { void onSetPin(null); }}
                       className="min-h-[42px] px-4 py-2 rounded-xl border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
                     >
                       <Unlock className="w-3.5 h-3.5" />
@@ -538,7 +541,7 @@ export function SettingsModal({
                   Pengelolaan Data Awal
                 </h3>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Muat ulang contoh data 12 siswa untuk latihan, atau kosongkan semua data untuk mulai mencatat kelas Anda sendiri.
+                  Muat ulang data simulasi anonim untuk latihan, atau kosongkan data lokal untuk mulai mencatat kelas Anda sendiri. Reset tidak menghapus Google Sheets, cadangan JSON, atau salinan browser lain.
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2.5">
                   <button
