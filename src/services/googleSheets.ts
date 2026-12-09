@@ -383,8 +383,8 @@ function buildCashflowRows(
 }
 
 /**
- * Menulis seluruh database (Siswa, Pembayaran, Rekap Mingguan, Rekap Bulanan, Cashflow)
- * ke Google Sheets secara bersih (clear lalu batchUpdate agar tidak ada baris sisa).
+ * Writes app-owned ranges only. Use RAW so user-provided values are never evaluated
+ * as formulas. Rows are updated in-place; this does not clear unrelated columns.
  */
 export async function syncDatabaseToSheets(
   accessToken: string,
@@ -395,31 +395,7 @@ export async function syncDatabaseToSheets(
 ): Promise<{ spreadsheetTitle: string; syncedAt: string }> {
   const meta = await ensureDatabaseTabs(accessToken, spreadsheetId);
 
-  const rangesToClear = [
-    `'${SHEET_TABS.SISWA}'!A:Z`,
-    `'${SHEET_TABS.PEMBAYARAN}'!A:Z`,
-    `'${SHEET_TABS.REKAP_MINGGUAN}'!A:Z`,
-    `'${SHEET_TABS.REKAP_BULANAN}'!A:Z`,
-    `'${SHEET_TABS.CASHFLOW}'!A:Z`,
-  ];
-
-  await sheetsFetch(
-    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchClear`,
-    accessToken,
-    {
-      method: 'POST',
-      body: JSON.stringify({ ranges: rangesToClear }),
-    }
-  );
-
-  await sheetsFetch(
-    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`,
-    accessToken,
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        valueInputOption: 'USER_ENTERED',
-        data: [
+  const appRows = [
           {
             range: `'${SHEET_TABS.SISWA}'!A1`,
             values: buildSiswaRows(data.siswa),
@@ -444,7 +420,31 @@ export async function syncDatabaseToSheets(
               data.profil.nama_kelas
             ),
           },
-        ],
+  ];
+
+  // The sync intentionally clears the app-owned data columns in each same-named tab
+  // to remove stale rows. Only use a dedicated spreadsheet: same-named tabs are replaced.
+  const endColumns: Record<string, string> = {
+    [SHEET_TABS.SISWA]: 'H',
+    [SHEET_TABS.PEMBAYARAN]: 'K',
+    [SHEET_TABS.REKAP_MINGGUAN]: 'J',
+    [SHEET_TABS.REKAP_BULANAN]: 'Z',
+    [SHEET_TABS.CASHFLOW]: 'I',
+  };
+  const clearRanges = Object.entries(endColumns).map(([tab, col]) => `'${tab}'!A:${col}`);
+  await sheetsFetch(
+    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchClear`,
+    accessToken,
+    { method: 'POST', body: JSON.stringify({ ranges: clearRanges }) }
+  );
+  await sheetsFetch(
+    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`,
+    accessToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        valueInputOption: 'RAW',
+        data: appRows,
       }),
     }
   );
