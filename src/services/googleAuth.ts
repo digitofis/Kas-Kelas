@@ -6,7 +6,7 @@ import {
   onAuthStateChanged,
   User,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import firebaseConfig from 'virtual:firebase-auth-config';
 
 // Narrow scope: only spreadsheets the user has explicitly opened with this app.
 export const SCOPES = ['https://www.googleapis.com/auth/spreadsheets.currentonly'];

@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActiveSession,
+  AkunBendahara,
   AppData,
   KategoriPengeluaran,
   Pembayaran,
@@ -13,6 +15,7 @@ import {
 import {
   createSeedData,
   loadAppData,
+  mergeBendaharaWithLocalPins,
   normalizeAppData,
   saveAppData,
 } from './data/seedData';
@@ -24,7 +27,10 @@ import {
   getCurrentMonthString,
   getMondayOfDate,
   getTodayString,
+  isSameClass,
+  normalizeClassName,
 } from './utils/dateAndFormat';
+import { hashPin } from './utils/security';
 import {
   calculateMonthlyRecap,
   calculateWeeklyRecap,
@@ -53,12 +59,14 @@ import { RekapMingguanTab } from './components/RekapMingguanTab';
 import { RekapBulananTab } from './components/RekapBulananTab';
 import { CashflowTab } from './components/CashflowTab';
 import { PaymentModal } from './components/PaymentModal';
-import { SettingsModal } from './components/SettingsModal';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { PinLockScreen } from './components/PinLockScreen';
-import { hashPin, isHashedPin } from './utils/pinSecurity';
 import { MobileMenuBar, Sidebar } from './components/Sidebar';
 import { Toast, ToastMessage } from './components/Toast';
+
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
 
 export default function App() {
   const [data, setData] = useState<AppData>(() => loadAppData());
@@ -74,8 +82,111 @@ export default function App() {
   >('semua');
   const [recalcTick, setRecalcTick] = useState(0);
 
-  // PIN lock state (if PIN exists, start locked)
-  const [isLocked, setIsLocked] = useState<boolean>(() => Boolean(data.profil.pin));
+  // Active role session disimpan hanya di memori React (bukan localStorage/sessionStorage).
+  // Jika PIN Admin atau akun Bendahara sudah ada, mulai di layar login role;
+  // jika belum ada sama sekali (pemakaian pertama), masuk sebagai Admin agar pengaturan awal langsung dapat dilakukan.
+  const [activeSession, setActiveSession] = useState<ActiveSession | null>(() => {
+    const requiresLogin =
+      Boolean(data.profil.pin) || data.bendahara.some((b) => b.aktif && Boolean(b.pin_hash));
+    if (requiresLogin) return null;
+    return {
+      role: 'admin',
+      bendaharaId: null,
+      nama_kelas: data.profil.nama_kelas,
+      nama_bendahara: data.profil.nama_bendahara,
+    };
+  });
+
+  const [adminClassFilter, setAdminClassFilter] = useState<string>('semua');
+  const hasHydratedRef = useRef(false);
+
+  const isAdmin = activeSession?.role === 'admin';
+  const lockedKelas =
+    !isAdmin && activeSession?.nama_kelas?.trim()
+      ? activeSession.nama_kelas.trim()
+      : null;
+
+  // Daftar kelas unik dari bendahara terdaftar, data siswa, pengeluaran, dan profil utama
+  const availableClasses = useMemo(() => {
+    const map = new Map<string, string>();
+    const addClass = (raw?: string | null) => {
+      const trimmed = (raw || '').trim();
+      const key = normalizeClassName(trimmed);
+      if (key && !map.has(key)) {
+        map.set(key, trimmed);
+      }
+    };
+    for (const b of data.bendahara) addClass(b.nama_kelas);
+    for (const s of data.siswa) addClass(s.kelas);
+    for (const e of data.pengeluaran) addClass(e.kelas);
+    addClass(data.profil.nama_kelas);
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [data.bendahara, data.siswa, data.pengeluaran, data.profil.nama_kelas]);
+
+  const effectiveAdminClassFilter = useMemo(() => {
+    if (!isAdmin || adminClassFilter === 'semua') return 'semua';
+    const matched = availableClasses.find((cls) => isSameClass(cls, adminClassFilter));
+    return matched ?? 'semua';
+  }, [isAdmin, adminClassFilter, availableClasses]);
+
+  const effectiveClassScope =
+    lockedKelas ??
+    (effectiveAdminClassFilter !== 'semua' ? effectiveAdminClassFilter : null);
+
+  const activeNamaKelas =
+    lockedKelas ??
+    (effectiveAdminClassFilter !== 'semua'
+      ? effectiveAdminClassFilter
+      : availableClasses.length > 1
+        ? 'Semua Kelas'
+        : data.profil.nama_kelas);
+
+  const defaultInputKelas =
+    lockedKelas ??
+    (effectiveAdminClassFilter !== 'semua'
+      ? effectiveAdminClassFilter
+      : data.profil.nama_kelas);
+
+  const activeNamaBendahara =
+    activeSession?.role === 'admin'
+      ? 'Administration'
+      : activeSession?.nama_bendahara || data.profil.nama_bendahara;
+
+  const canAccessClass = useCallback(
+    (kelas: string | null | undefined) =>
+      !lockedKelas || isSameClass(kelas, lockedKelas),
+    [lockedKelas]
+  );
+
+  // Data yang ditampilkan & dikelola (terisolasi ketat sesuai kelas bendahara saat role user)
+  const scopedSiswa = useMemo(
+    () =>
+      effectiveClassScope
+        ? data.siswa.filter((s) => isSameClass(s.kelas, effectiveClassScope))
+        : data.siswa,
+    [data.siswa, effectiveClassScope]
+  );
+
+  const scopedSiswaIdSet = useMemo(
+    () => new Set(scopedSiswa.map((s) => s.id)),
+    [scopedSiswa]
+  );
+
+  const scopedPembayaran = useMemo(
+    () =>
+      effectiveClassScope
+        ? data.pembayaran.filter((p) => scopedSiswaIdSet.has(p.siswa_id))
+        : data.pembayaran,
+    [data.pembayaran, effectiveClassScope, scopedSiswaIdSet]
+  );
+
+  const scopedPengeluaran = useMemo(
+    () =>
+      effectiveClassScope
+        ? data.pengeluaran.filter((e) => isSameClass(e.kelas, effectiveClassScope))
+        : data.pengeluaran,
+    [data.pengeluaran, effectiveClassScope]
+  );
 
   // Modals
   const [paymentModalTarget, setPaymentModalTarget] = useState<{
@@ -129,8 +240,12 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  // Persist to localStorage on every data change
+  // Persist to localStorage on data changes (lewati tulis ulang tak perlu saat mount awal)
   useEffect(() => {
+    if (!hasHydratedRef.current) {
+      hasHydratedRef.current = true;
+      return;
+    }
     saveAppData(data);
   }, [data]);
 
@@ -141,53 +256,67 @@ export default function App() {
 
   const appendLog = useCallback(
     (prev: AppData, aksi: string, detail: string): RiwayatLog[] => {
+      const pelaku = activeSession
+        ? activeSession.role === 'admin'
+          ? `Admin (${activeSession.nama_bendahara || prev.profil.nama_bendahara})`
+          : `${activeSession.nama_bendahara} (${activeSession.nama_kelas})`
+        : prev.profil.nama_bendahara || 'Bendahara';
       const entry: RiwayatLog = {
         id: createId('log'),
         aksi,
         detail,
-        pelaku: prev.profil.nama_bendahara || 'Bendahara',
+        pelaku,
         waktu: new Date().toISOString(),
       };
       return [entry, ...prev.riwayat].slice(0, 150);
     },
-    []
+    [activeSession]
   );
 
-  // Real-time computed recaps
-  const currentMonday = getMondayOfDate(getTodayString());
+  // Real-time computed recaps (dihitung hanya dari data kelas aktif & hemat hitung ulang)
+  const currentMonday = useMemo(() => getMondayOfDate(getTodayString()), []);
 
   const rekapMingguBerjalan = useMemo(
     () =>
       calculateWeeklyRecap(
         currentMonday,
-        data.siswa,
-        data.pembayaran,
+        scopedSiswa,
+        scopedPembayaran,
         data.pengaturan
       ),
     // recalcTick ikut memastikan "Hitung Ulang Rekap" menyegarkan seluruh memo
-    [currentMonday, data.siswa, data.pembayaran, data.pengaturan, recalcTick]
+    [currentMonday, scopedSiswa, scopedPembayaran, data.pengaturan, recalcTick]
   );
 
-  const rekapMingguanTerpilih = useMemo(
-    () =>
-      calculateWeeklyRecap(
-        selectedMonday,
-        data.siswa,
-        data.pembayaran,
-        data.pengaturan
-      ),
-    [selectedMonday, data.siswa, data.pembayaran, data.pengaturan, recalcTick]
-  );
+  const rekapMingguanTerpilih = useMemo(() => {
+    if (selectedMonday === currentMonday) {
+      return rekapMingguBerjalan;
+    }
+    return calculateWeeklyRecap(
+      selectedMonday,
+      scopedSiswa,
+      scopedPembayaran,
+      data.pengaturan
+    );
+  }, [
+    selectedMonday,
+    currentMonday,
+    rekapMingguBerjalan,
+    scopedSiswa,
+    scopedPembayaran,
+    data.pengaturan,
+    recalcTick,
+  ]);
 
   const rekapBulananTerpilih = useMemo(
     () =>
       calculateMonthlyRecap(
         selectedMonth,
-        data.siswa,
-        data.pembayaran,
+        scopedSiswa,
+        scopedPembayaran,
         data.pengaturan
       ),
-    [selectedMonth, data.siswa, data.pembayaran, data.pengaturan, recalcTick]
+    [selectedMonth, scopedSiswa, scopedPembayaran, data.pengaturan, recalcTick]
   );
 
   // ---------------- STUDENT HANDLERS ----------------
@@ -201,17 +330,23 @@ export default function App() {
     if (!payload.nama) {
       return 'Nama lengkap siswa wajib diisi.';
     }
+    const targetKelas = lockedKelas || payload.kelas.trim() || defaultInputKelas;
+    if (!targetKelas) {
+      return 'Nama kelas siswa wajib diisi.';
+    }
     const duplicate = data.siswa.some(
-      (s) => s.nama.trim().toLowerCase() === payload.nama.toLowerCase()
+      (s) =>
+        isSameClass(s.kelas, targetKelas) &&
+        s.nama.trim().toLowerCase() === payload.nama.toLowerCase()
     );
     if (duplicate) {
-      return `Nama "${payload.nama}" sudah terdaftar. Gunakan nama berbeda atau tambahkan inisial.`;
+      return `Nama "${payload.nama}" sudah terdaftar di kelas ${targetKelas}. Gunakan nama berbeda atau tambahkan inisial.`;
     }
 
     const newSiswa: Siswa = {
       id: createId('sis'),
       nama: payload.nama,
-      kelas: payload.kelas,
+      kelas: targetKelas,
       no_absen: payload.no_absen,
       aktif: true,
       tanggal_nonaktif: null,
@@ -228,7 +363,7 @@ export default function App() {
         `Menambahkan siswa "${newSiswa.nama}"${newSiswa.kelas ? ` (${newSiswa.kelas})` : ''}${newSiswa.no_absen ? ` · Absen ${newSiswa.no_absen}` : ''}.`
       ),
     }));
-    notify('success', `Siswa "${newSiswa.nama}" berhasil ditambahkan.`);
+    notify('success', `Siswa "${newSiswa.nama}" (${newSiswa.kelas}) berhasil ditambahkan.`);
     return null;
   };
 
@@ -236,16 +371,22 @@ export default function App() {
     id: string,
     payload: { nama: string; kelas: string; no_absen: string; catatan: string }
   ): string | null => {
+    const existing = data.siswa.find((s) => s.id === id);
+    if (!existing || !canAccessClass(existing.kelas)) {
+      return 'Anda hanya dapat mengubah data siswa di kelas Anda sendiri.';
+    }
     if (!payload.nama) {
       return 'Nama lengkap siswa wajib diisi.';
     }
+    const targetKelas = lockedKelas || payload.kelas.trim() || existing.kelas;
     const duplicate = data.siswa.some(
       (s) =>
         s.id !== id &&
+        isSameClass(s.kelas, targetKelas) &&
         s.nama.trim().toLowerCase() === payload.nama.toLowerCase()
     );
     if (duplicate) {
-      return `Nama "${payload.nama}" sudah digunakan oleh siswa lain.`;
+      return `Nama "${payload.nama}" sudah digunakan oleh siswa lain di kelas ${targetKelas}.`;
     }
 
     setData((prev) => ({
@@ -255,7 +396,7 @@ export default function App() {
           ? {
               ...s,
               nama: payload.nama,
-              kelas: payload.kelas,
+              kelas: targetKelas,
               no_absen: payload.no_absen,
               catatan: payload.catatan,
             }
@@ -264,7 +405,7 @@ export default function App() {
       riwayat: appendLog(
         prev,
         'Edit Data Siswa',
-        `Memperbarui data siswa "${payload.nama}"${payload.kelas ? ` (${payload.kelas})` : ''}.`
+        `Memperbarui data siswa "${payload.nama}" (${targetKelas}).`
       ),
     }));
     notify('success', `Data siswa "${payload.nama}" berhasil diperbarui.`);
@@ -273,7 +414,10 @@ export default function App() {
 
   const handleDeactivateSiswa = (id: string, tanggalNonaktif: string) => {
     const target = data.siswa.find((s) => s.id === id);
-    if (!target) return;
+    if (!target || !canAccessClass(target.kelas)) {
+      notify('error', 'Anda hanya dapat mengelola siswa di kelas Anda sendiri.');
+      return;
+    }
     setData((prev) => ({
       ...prev,
       siswa: prev.siswa.map((s) =>
@@ -284,7 +428,7 @@ export default function App() {
       riwayat: appendLog(
         prev,
         'Nonaktifkan Siswa',
-        `"${target.nama}" ditandai nonaktif mulai ${tanggalNonaktif}. Riwayat pembayaran tetap disimpan.`
+        `"${target.nama}" (${target.kelas}) ditandai nonaktif mulai ${tanggalNonaktif}. Riwayat pembayaran tetap disimpan.`
       ),
     }));
     notify(
@@ -295,7 +439,10 @@ export default function App() {
 
   const handleReactivateSiswa = (id: string) => {
     const target = data.siswa.find((s) => s.id === id);
-    if (!target) return;
+    if (!target || !canAccessClass(target.kelas)) {
+      notify('error', 'Anda hanya dapat mengelola siswa di kelas Anda sendiri.');
+      return;
+    }
     setData((prev) => ({
       ...prev,
       siswa: prev.siswa.map((s) =>
@@ -304,13 +451,17 @@ export default function App() {
       riwayat: appendLog(
         prev,
         'Aktifkan Siswa',
-        `"${target.nama}" diaktifkan kembali sebagai peserta iuran.`
+        `"${target.nama}" (${target.kelas}) diaktifkan kembali sebagai peserta iuran.`
       ),
     }));
     notify('success', `"${target.nama}" berhasil diaktifkan kembali.`);
   };
 
   const handleDeleteSiswaRequest = (siswa: Siswa) => {
+    if (!canAccessClass(siswa.kelas)) {
+      notify('error', 'Anda hanya dapat menghapus siswa di kelas Anda sendiri.');
+      return;
+    }
     setConfirmState({
       open: true,
       title: `Hapus "${siswa.nama}"?`,
@@ -326,7 +477,7 @@ export default function App() {
           riwayat: appendLog(
             prev,
             'Hapus Siswa',
-            `Menghapus siswa "${siswa.nama}" beserta catatan pembayarannya.`
+            `Menghapus siswa "${siswa.nama}" (${siswa.kelas}) beserta catatan pembayarannya.`
           ),
         }));
         setConfirmState(null);
@@ -346,6 +497,10 @@ export default function App() {
     catatan: string;
   }) => {
     const siswa = data.siswa.find((s) => s.id === payload.siswaId);
+    if (!siswa || !canAccessClass(siswa.kelas)) {
+      notify('error', 'Anda hanya dapat mencatat iuran siswa di kelas Anda sendiri.');
+      return;
+    }
     const nowIso = new Date().toISOString();
 
     setData((prev) => {
@@ -361,7 +516,7 @@ export default function App() {
       if (payload.status === 'belum' && payload.jumlah <= 0) {
         if (!existing) return prev;
         nextPembayaran = prev.pembayaran.filter((p) => p.id !== existing.id);
-        logDetail = `Mengubah iuran ${siswa?.nama ?? 'Siswa'} minggu ${formatWeekRangeShort(payload.mingguMulai)} menjadi Belum Bayar.`;
+        logDetail = `Mengubah iuran ${siswa.nama} (${siswa.kelas}) minggu ${formatWeekRangeShort(payload.mingguMulai)} menjadi Belum Bayar.`;
       } else {
         nextPembayaran = upsertPaymentInList(
           prev.pembayaran,
@@ -376,8 +531,8 @@ export default function App() {
           nowIso
         );
         logDetail = existing
-          ? `Koreksi iuran ${siswa?.nama ?? 'Siswa'} (${formatWeekRangeShort(payload.mingguMulai)}): ${formatRupiah(existing.jumlah)} → ${formatRupiah(payload.jumlah)} (${payload.status}).`
-          : `Mencatat iuran ${siswa?.nama ?? 'Siswa'} (${formatWeekRangeShort(payload.mingguMulai)}): ${formatRupiah(payload.jumlah)} (${payload.status}).`;
+          ? `Koreksi iuran ${siswa.nama} (${siswa.kelas}, ${formatWeekRangeShort(payload.mingguMulai)}): ${formatRupiah(existing.jumlah)} → ${formatRupiah(payload.jumlah)} (${payload.status}).`
+          : `Mencatat iuran ${siswa.nama} (${siswa.kelas}, ${formatWeekRangeShort(payload.mingguMulai)}): ${formatRupiah(payload.jumlah)} (${payload.status}).`;
       }
 
       return {
@@ -389,11 +544,15 @@ export default function App() {
 
     notify(
       'success',
-      `Pembayaran ${siswa?.nama ?? 'siswa'} berhasil disimpan dan rekap diperbarui.`
+      `Pembayaran ${siswa.nama} berhasil disimpan dan rekap diperbarui.`
     );
   };
 
   const handleQuickMarkPaid = (item: RincianSiswaMingguan) => {
+    if (!canAccessClass(item.siswa.kelas)) {
+      notify('error', 'Anda hanya dapat mencatat iuran siswa di kelas Anda sendiri.');
+      return;
+    }
     const sisaYangHarusDibayar = Math.max(0, item.nominalWajib - item.kreditTerpakai);
     upsertSinglePayment({
       siswaId: item.siswa.id,
@@ -406,13 +565,15 @@ export default function App() {
   };
 
   const handleMarkAllPaidRequest = () => {
-    const unpaid = rekapMingguanTerpilih.daftarBelumBayar;
+    const unpaid = rekapMingguanTerpilih.daftarBelumBayar.filter((item) =>
+      canAccessClass(item.siswa.kelas)
+    );
     if (unpaid.length === 0) return;
 
     setConfirmState({
       open: true,
       title: `Tandai ${unpaid.length} siswa lunas?`,
-      description: `Seluruh siswa aktif yang belum lunas pada minggu ${formatWeekRangeShort(selectedMonday)} akan dicatat lunas dengan tanggal bayar hari ini.`,
+      description: `Seluruh siswa aktif${effectiveClassScope ? ` kelas ${effectiveClassScope}` : ''} yang belum lunas pada minggu ${formatWeekRangeShort(selectedMonday)} akan dicatat lunas dengan tanggal bayar hari ini.`,
       confirmLabel: 'Tandai Semua Lunas',
       variant: 'primary',
       onConfirm: () => {
@@ -442,7 +603,7 @@ export default function App() {
             riwayat: appendLog(
               prev,
               'Tandai Semua Lunas',
-              `Melunasi ${unpaid.length} siswa pada minggu ${formatWeekRangeShort(selectedMonday)}.`
+              `Melunasi ${unpaid.length} siswa${effectiveClassScope ? ` (${effectiveClassScope})` : ''} pada minggu ${formatWeekRangeShort(selectedMonday)}.`
             ),
           };
         });
@@ -461,6 +622,15 @@ export default function App() {
     siswaNama: string,
     mingguMulai: string
   ) => {
+    const targetPay = data.pembayaran.find((p) => p.id === pembayaranId);
+    const ownerSiswa = targetPay
+      ? data.siswa.find((s) => s.id === targetPay.siswa_id)
+      : null;
+    if (!targetPay || (ownerSiswa && !canAccessClass(ownerSiswa.kelas))) {
+      notify('error', 'Anda hanya dapat menghapus catatan pembayaran kelas Anda sendiri.');
+      return;
+    }
+
     setConfirmState({
       open: true,
       title: `Hapus catatan pembayaran ${siswaNama}?`,
@@ -491,6 +661,10 @@ export default function App() {
     catatan: string;
   }) => {
     const siswa = data.siswa.find((s) => s.id === payload.siswaId);
+    if (!siswa || !canAccessClass(siswa.kelas)) {
+      notify('error', 'Anda hanya dapat mencatat pembayaran siswa di kelas Anda sendiri.');
+      return;
+    }
     const nowIso = new Date().toISOString();
 
     setData((prev) => {
@@ -521,14 +695,14 @@ export default function App() {
         riwayat: appendLog(
           prev,
           'Pembayaran di Muka',
-          `${siswa?.nama ?? 'Siswa'} membayar di muka ${payload.weekCount} minggu mulai ${formatWeekRangeShort(payload.startMonday)} (total ${formatRupiah(totalBayar)}).`
+          `${siswa.nama} (${siswa.kelas}) membayar di muka ${payload.weekCount} minggu mulai ${formatWeekRangeShort(payload.startMonday)} (total ${formatRupiah(totalBayar)}).`
         ),
       };
     });
 
     notify(
       'success',
-      `Pembayaran di muka ${payload.weekCount} minggu untuk ${siswa?.nama ?? 'siswa'} berhasil dicatat.`
+      `Pembayaran di muka ${payload.weekCount} minggu untuk ${siswa.nama} berhasil dicatat.`
     );
   };
 
@@ -539,6 +713,10 @@ export default function App() {
     catatan: string;
   }) => {
     const siswa = data.siswa.find((s) => s.id === payload.siswaId);
+    if (!siswa || !canAccessClass(siswa.kelas)) {
+      notify('error', 'Anda hanya dapat melunasi tunggakan siswa di kelas Anda sendiri.');
+      return;
+    }
     const nowIso = new Date().toISOString();
 
     setData((prev) => {
@@ -565,20 +743,21 @@ export default function App() {
         riwayat: appendLog(
           prev,
           'Pelunasan Tunggakan',
-          `Melunasi ${payload.weeks.length} minggu tunggakan atas nama ${siswa?.nama ?? 'Siswa'}.`
+          `Melunasi ${payload.weeks.length} minggu tunggakan atas nama ${siswa.nama} (${siswa.kelas}).`
         ),
       };
     });
 
     notify(
       'success',
-      `${payload.weeks.length} minggu tunggakan ${siswa?.nama ?? 'siswa'} berhasil dilunasi.`
+      `${payload.weeks.length} minggu tunggakan ${siswa.nama} berhasil dilunasi.`
     );
   };
 
   // ---------------- CASHFLOW / EXPENSE HANDLERS ----------------
 
   const handleAddPengeluaran = (payload: {
+    kelas: string;
     tanggal: string;
     keterangan: string;
     kategori: KategoriPengeluaran;
@@ -592,10 +771,15 @@ export default function App() {
     if (!Number.isFinite(payload.jumlah) || payload.jumlah <= 0) {
       return 'Jumlah pengeluaran harus lebih dari Rp 0.';
     }
+    const targetKelas = lockedKelas || payload.kelas.trim() || defaultInputKelas;
+    if (!targetKelas) {
+      return 'Nama kelas pengeluaran wajib diisi.';
+    }
 
     const nowIso = new Date().toISOString();
     const newItem: Pengeluaran = {
       id: createId('exp'),
+      kelas: targetKelas,
       tanggal: payload.tanggal || getTodayString(),
       keterangan: payload.keterangan,
       kategori: payload.kategori,
@@ -612,7 +796,7 @@ export default function App() {
       riwayat: appendLog(
         prev,
         'Catat Pengeluaran',
-        `${newItem.keterangan} (${newItem.kategori}) sebesar ${formatRupiah(newItem.jumlah)}.`
+        `${newItem.keterangan} (${newItem.kelas} · ${newItem.kategori}) sebesar ${formatRupiah(newItem.jumlah)}.`
       ),
     }));
     notify(
@@ -625,6 +809,7 @@ export default function App() {
   const handleUpdatePengeluaran = (
     id: string,
     payload: {
+      kelas: string;
       tanggal: string;
       keterangan: string;
       kategori: KategoriPengeluaran;
@@ -633,12 +818,17 @@ export default function App() {
       catatan: string;
     }
   ): string | null => {
+    const existing = data.pengeluaran.find((item) => item.id === id);
+    if (!existing || !canAccessClass(existing.kelas)) {
+      return 'Anda hanya dapat mengubah catatan pengeluaran kelas Anda sendiri.';
+    }
     if (!payload.keterangan) {
       return 'Keterangan / keperluan pengeluaran wajib diisi.';
     }
     if (!Number.isFinite(payload.jumlah) || payload.jumlah <= 0) {
       return 'Jumlah pengeluaran harus lebih dari Rp 0.';
     }
+    const targetKelas = lockedKelas || payload.kelas.trim() || existing.kelas;
 
     const nowIso = new Date().toISOString();
     setData((prev) => ({
@@ -647,6 +837,7 @@ export default function App() {
         item.id === id
           ? {
               ...item,
+              kelas: targetKelas,
               tanggal: payload.tanggal || item.tanggal,
               keterangan: payload.keterangan,
               kategori: payload.kategori,
@@ -660,7 +851,7 @@ export default function App() {
       riwayat: appendLog(
         prev,
         'Edit Pengeluaran',
-        `Memperbarui pengeluaran "${payload.keterangan}" menjadi ${formatRupiah(payload.jumlah)}.`
+        `Memperbarui pengeluaran "${payload.keterangan}" (${targetKelas}) menjadi ${formatRupiah(payload.jumlah)}.`
       ),
     }));
     notify('success', `Pengeluaran "${payload.keterangan}" berhasil diperbarui.`);
@@ -668,6 +859,10 @@ export default function App() {
   };
 
   const handleDeletePengeluaranRequest = (item: Pengeluaran) => {
+    if (!canAccessClass(item.kelas)) {
+      notify('error', 'Anda hanya dapat menghapus pengeluaran kelas Anda sendiri.');
+      return;
+    }
     setConfirmState({
       open: true,
       title: `Hapus pengeluaran "${item.keterangan}"?`,
@@ -681,7 +876,7 @@ export default function App() {
           riwayat: appendLog(
             prev,
             'Hapus Pengeluaran',
-            `Menghapus pengeluaran "${item.keterangan}" sebesar ${formatRupiah(item.jumlah)}.`
+            `Menghapus pengeluaran "${item.keterangan}" (${item.kelas}) sebesar ${formatRupiah(item.jumlah)}.`
           ),
         }));
         setConfirmState(null);
@@ -708,6 +903,10 @@ export default function App() {
   };
 
   const handleUpdateProfil = (namaKelas: string, namaBendahara: string) => {
+    if (!isAdmin) {
+      notify('error', 'Hanya Admin yang dapat mengubah identitas kelas.');
+      return;
+    }
     setData((prev) => ({
       ...prev,
       profil: {
@@ -721,10 +920,19 @@ export default function App() {
         `Kelas: ${namaKelas}, Bendahara: ${namaBendahara}.`
       ),
     }));
+    setActiveSession((prev) =>
+      prev && prev.role === 'admin'
+        ? { ...prev, nama_kelas: namaKelas, nama_bendahara: namaBendahara }
+        : prev
+    );
     notify('success', 'Identitas kelas berhasil disimpan.');
   };
 
   const handleUpdateNominal = (newNominal: number, berlakuMulai: string) => {
+    if (!isAdmin) {
+      notify('error', 'Hanya Admin yang dapat mengubah nominal iuran.');
+      return;
+    }
     setData((prev) => {
       const filtered = prev.pengaturan.filter(
         (p) => p.berlaku_mulai !== berlakuMulai
@@ -754,71 +962,244 @@ export default function App() {
   };
 
   const handleSetPin = async (newPin: string | null) => {
+    if (!isAdmin) {
+      notify('error', 'Hanya Admin yang dapat mengatur PIN Admin.');
+      return;
+    }
     const storedPin = newPin ? await hashPin(newPin) : null;
     setData((prev) => ({
       ...prev,
       profil: { ...prev.profil, pin: storedPin },
       riwayat: appendLog(
         prev,
-        newPin ? 'Aktifkan PIN' : 'Nonaktifkan PIN',
-        newPin
-          ? 'Kunci PIN bendahara diaktifkan.'
-          : 'Kunci PIN bendahara dimatikan.'
+        storedPin ? 'Aktifkan PIN Admin' : 'Hapus PIN Admin',
+        storedPin
+          ? 'PIN akses Admin diaktifkan.'
+          : 'PIN akses Admin dihapus.'
       ),
     }));
     notify(
       'success',
-      newPin
-        ? 'Kunci PIN bendahara berhasil diaktifkan.'
-        : 'Kunci PIN telah dimatikan.'
+      storedPin
+        ? 'PIN Admin berhasil disimpan.'
+        : 'PIN Admin telah dihapus.'
     );
   };
 
+  const handleClaimAdminPinFromLogin = async (newAdminPin: string) => {
+    if (data.profil.pin) {
+      throw new Error('PIN Admin sudah ditetapkan. Silakan masuk menggunakan PIN Admin.');
+    }
+    const storedPin = await hashPin(newAdminPin);
+    setData((prev) => {
+      if (prev.profil.pin) return prev;
+      return {
+        ...prev,
+        profil: { ...prev.profil, pin: storedPin },
+        riwayat: [
+          {
+            id: createId('log'),
+            aksi: 'Aktifkan PIN Admin',
+            detail: 'PIN akses Admin pertama kali ditetapkan.',
+            pelaku: `Admin (${prev.profil.nama_bendahara})`,
+            waktu: new Date().toISOString(),
+          },
+          ...prev.riwayat,
+        ].slice(0, 150),
+      };
+    });
+    notify('success', 'PIN Admin berhasil dibuat. Anda masuk sebagai Admin.');
+  };
+
+  const handleAddBendahara = async (payload: {
+    nama_kelas: string;
+    nama_bendahara: string;
+    pin: string;
+  }) => {
+    if (!isAdmin) {
+      notify('error', 'Hanya Admin yang dapat menambahkan bendahara.');
+      return;
+    }
+    const pinHash = await hashPin(payload.pin);
+    const now = new Date().toISOString();
+    const newAkun: AkunBendahara = {
+      id: createId('bnd'),
+      nama_kelas: payload.nama_kelas.trim(),
+      nama_bendahara: payload.nama_bendahara.trim(),
+      pin_hash: pinHash,
+      aktif: true,
+      dibuat_pada: now,
+      diubah_pada: now,
+    };
+    setData((prev) => ({
+      ...prev,
+      bendahara: [...prev.bendahara, newAkun],
+      riwayat: appendLog(
+        prev,
+        'Tambah Bendahara',
+        `Menambahkan bendahara "${newAkun.nama_bendahara}" untuk kelas "${newAkun.nama_kelas}".`
+      ),
+    }));
+    notify(
+      'success',
+      `Bendahara ${newAkun.nama_bendahara} (${newAkun.nama_kelas}) berhasil ditambahkan.`
+    );
+  };
+
+  const handleUpdateBendahara = async (
+    id: string,
+    payload: {
+      nama_kelas: string;
+      nama_bendahara: string;
+      pin?: string;
+      aktif: boolean;
+    }
+  ) => {
+    if (!isAdmin) {
+      notify('error', 'Hanya Admin yang dapat mengubah data bendahara.');
+      return;
+    }
+    const nextPinHash = payload.pin ? await hashPin(payload.pin) : undefined;
+    const now = new Date().toISOString();
+    const nextKelas = payload.nama_kelas.trim();
+    const nextNama = payload.nama_bendahara.trim();
+    setData((prev) => {
+      const oldAkun = prev.bendahara.find((b) => b.id === id);
+      const classChanged = Boolean(oldAkun && !isSameClass(oldAkun.nama_kelas, nextKelas));
+      const anotherUsesOldClass = Boolean(
+        oldAkun &&
+          prev.bendahara.some(
+            (b) => b.id !== id && isSameClass(b.nama_kelas, oldAkun.nama_kelas)
+          )
+      );
+      const shouldMigrateClass = classChanged && !anotherUsesOldClass && Boolean(oldAkun);
+
+      return {
+        ...prev,
+        bendahara: prev.bendahara.map((b) =>
+          b.id === id
+            ? {
+                ...b,
+                nama_kelas: nextKelas,
+                nama_bendahara: nextNama,
+                pin_hash: nextPinHash ?? b.pin_hash,
+                aktif: payload.aktif,
+                diubah_pada: now,
+              }
+            : b
+        ),
+        siswa: shouldMigrateClass
+          ? prev.siswa.map((s) =>
+              isSameClass(s.kelas, oldAkun!.nama_kelas) ? { ...s, kelas: nextKelas } : s
+            )
+          : prev.siswa,
+        pengeluaran: shouldMigrateClass
+          ? prev.pengeluaran.map((e) =>
+              isSameClass(e.kelas, oldAkun!.nama_kelas) ? { ...e, kelas: nextKelas } : e
+            )
+          : prev.pengeluaran,
+        riwayat: appendLog(
+          prev,
+          'Edit Bendahara',
+          `Memperbarui bendahara "${nextNama}" (${nextKelas})${nextPinHash ? ' termasuk reset PIN' : ''}.`
+        ),
+      };
+    });
+    notify('success', `Data bendahara ${nextNama} berhasil diperbarui.`);
+  };
+
+  const handleDeleteBendaharaRequest = (akun: AkunBendahara) => {
+    if (!isAdmin) {
+      notify('error', 'Hanya Admin yang dapat menghapus bendahara.');
+      return;
+    }
+    setConfirmState({
+      open: true,
+      title: `Hapus Bendahara "${akun.nama_bendahara}"?`,
+      description: `Akun operator ${akun.nama_bendahara} (${akun.nama_kelas}) tidak akan bisa masuk lagi ke aplikasi. Data siswa, pembayaran, dan cashflow tidak ikut terhapus.`,
+      confirmLabel: 'Ya, Hapus Bendahara',
+      variant: 'danger',
+      onConfirm: () => {
+        setData((prev) => ({
+          ...prev,
+          bendahara: prev.bendahara.filter((b) => b.id !== akun.id),
+          riwayat: appendLog(
+            prev,
+            'Hapus Bendahara',
+            `Menghapus akun bendahara "${akun.nama_bendahara}" (${akun.nama_kelas}).`
+          ),
+        }));
+        setConfirmState(null);
+        notify('info', `Akun bendahara ${akun.nama_bendahara} dihapus.`);
+      },
+    });
+  };
+
   const handleRestoreBackup = (restored: AppData) => {
+    if (!isAdmin) {
+      notify('error', 'Hanya Admin yang dapat memulihkan cadangan data.');
+      return;
+    }
     const normalized = normalizeAppData(restored) ?? restored;
-    setData({
+    setData((prev) => ({
       ...normalized,
+      // Pertahankan PIN Admin & PIN lokal Bendahara yang cocok jika file cadangan tidak membawa PIN
+      profil: {
+        ...normalized.profil,
+        pin: normalized.profil.pin || prev.profil.pin,
+      },
+      bendahara: mergeBendaharaWithLocalPins(normalized.bendahara, prev.bendahara),
       riwayat: [
         {
           id: createId('log'),
           aksi: 'Pulihkan Cadangan',
-          detail: `Memulihkan ${normalized.siswa.length} siswa, ${normalized.pembayaran.length} pembayaran, dan ${normalized.pengeluaran.length} pengeluaran dari JSON.`,
-          pelaku: normalized.profil.nama_bendahara || 'Bendahara',
+          detail: `Memulihkan ${normalized.siswa.length} siswa, ${normalized.pembayaran.length} pembayaran, ${normalized.pengeluaran.length} pengeluaran, dan ${normalized.bendahara.length} bendahara dari JSON.`,
+          pelaku: `Admin (${normalized.profil.nama_bendahara || 'Bendahara'})`,
           waktu: new Date().toISOString(),
         },
         ...normalized.riwayat,
-      ],
-    });
+      ].slice(0, 150),
+    }));
     notify('success', 'Data cadangan JSON berhasil dipulihkan.');
   };
 
   const handleRequestResetSeed = () => {
+    if (!isAdmin) {
+      notify('error', 'Hanya Admin yang dapat memuat ulang data contoh.');
+      return;
+    }
     setConfirmState({
       open: true,
       title: 'Muat ulang data contoh?',
       description:
-        'Data lokal aplikasi akan diganti dengan 12 siswa dan transaksi simulasi anonim. Ini tidak menghapus salinan di Google Sheets, file cadangan, atau data browser lain.',
+        'Data saat ini akan diganti dengan contoh 12 siswa dan 8 minggu transaksi agar fitur rekap bisa langsung dicoba.',
       confirmLabel: 'Muat Data Contoh',
       variant: 'primary',
       onConfirm: () => {
         const seed = createSeedData();
         seed.profil.theme = data.profil.theme;
+        seed.profil.pin = data.profil.pin;
+        seed.bendahara = data.bendahara;
         setData(seed);
         setSelectedMonday(getMondayOfDate(getTodayString()));
         setSelectedMonth(getCurrentMonthString());
         setConfirmState(null);
         setSettingsOpen(false);
-        notify('success', 'Data simulasi anonim berhasil dimuat.');
+        notify('success', 'Data contoh 12 siswa berhasil dimuat.');
       },
     });
   };
 
   const handleRequestClearAll = () => {
+    if (!isAdmin) {
+      notify('error', 'Hanya Admin yang dapat mengosongkan seluruh data.');
+      return;
+    }
     setConfirmState({
       open: true,
       title: 'Kosongkan seluruh data?',
       description:
-        'Daftar siswa, catatan pembayaran, pengeluaran, dan riwayat lokal akan dihapus agar Anda bisa memulai dari awal. Ini tidak menghapus Google Sheets tertaut, file cadangan, atau data browser lain. Pastikan cadangan aman sebelum melanjutkan.',
+        'Semua daftar siswa, catatan pembayaran, dan pengeluaran kas akan dihapus agar Anda bisa memulai dari awal. Pastikan sudah mengunduh cadangan JSON bila diperlukan.',
       confirmLabel: 'Ya, Kosongkan Data',
       variant: 'danger',
       onConfirm: () => {
@@ -827,7 +1208,11 @@ export default function App() {
           siswa: [],
           pembayaran: [],
           pengeluaran: [],
-          riwayat: [],
+          riwayat: appendLog(
+            prev,
+            'Kosongkan Data',
+            'Seluruh data siswa, pembayaran, dan pengeluaran dikosongkan untuk memulai kelas baru.'
+          ),
         }));
         setConfirmState(null);
         setSettingsOpen(false);
@@ -934,7 +1319,7 @@ export default function App() {
           riwayat: appendLog(
             prev,
             'Sinkron Google Sheets',
-            `Menyimpan ${snapshot.siswa.length} siswa, ${snapshot.pembayaran.length} pembayaran, ${snapshot.pengeluaran.length} pengeluaran, dan rekap ke "${result.spreadsheetTitle}".`
+            `Menyimpan ${snapshot.siswa.length} siswa, ${snapshot.pembayaran.length} pembayaran, ${snapshot.pengeluaran.length} pengeluaran, ${snapshot.bendahara.length} bendahara, pengaturan, dan rekap ke "${result.spreadsheetTitle}".`
           ),
         }));
         return true;
@@ -949,6 +1334,10 @@ export default function App() {
   );
 
   const handleCreateSpreadsheetRequest = () => {
+    if (!isAdmin) {
+      notify('error', 'Hanya Admin yang dapat membuat tautan Google Sheets baru.');
+      return;
+    }
     const token = getAccessToken();
     if (!token) {
       setIsGoogleAuthed(false);
@@ -959,7 +1348,7 @@ export default function App() {
     setConfirmState({
       open: true,
       title: 'Buat Database Google Sheets Baru?',
-      description: `Aplikasi akan membuat file spreadsheet baru "Database Iuran Sekolah — ${data.profil.nama_kelas}" di akun Google Anda berisi tab Siswa (${data.siswa.length} siswa), Pembayaran (${data.pembayaran.length} catatan), Rekap Mingguan, Rekap Bulanan, dan Cashflow (${data.pengeluaran.length} pengeluaran).`,
+      description: `Aplikasi akan membuat file spreadsheet baru "Database Iuran Sekolah — ${data.profil.nama_kelas}" di akun Google Anda berisi 8 tab: Siswa (${data.siswa.length}), Pembayaran (${data.pembayaran.length}), Rekap Mingguan, Rekap Bulanan, Cashflow (${data.pengeluaran.length}), Bendahara (${data.bendahara.length}), Pengaturan, dan Riwayat. PIN tidak ditulis ke Google Sheets.`,
       confirmLabel: 'Ya, Buat Spreadsheet',
       variant: 'primary',
       onConfirm: async () => {
@@ -1006,6 +1395,10 @@ export default function App() {
   };
 
   const handleLinkExistingSpreadsheetRequest = (urlOrId: string) => {
+    if (!isAdmin) {
+      notify('error', 'Hanya Admin yang dapat menautkan Google Sheets.');
+      return;
+    }
     const spreadsheetId = parseSpreadsheetId(urlOrId);
     if (!spreadsheetId) {
       notify(
@@ -1019,7 +1412,7 @@ export default function App() {
       open: true,
       title: 'Hubungkan & Siapkan Tab Database?',
       description:
-        'Aplikasi akan menambahkan tab yang belum ada dan mengosongkan seluruh data pada tab bernama Siswa, Pembayaran, Rekap Mingguan, Rekap Bulanan, dan Cashflow, lalu menulis data lokal. Gunakan hanya spreadsheet khusus KasKelas; buat salinan cadangan dan periksa izin berbagi sebelum melanjutkan.',
+        'Aplikasi akan memeriksa spreadsheet tersebut, menambahkan 8 tab database (Siswa, Pembayaran, Rekap Mingguan, Rekap Bulanan, Cashflow, Bendahara, Pengaturan, dan Riwayat) jika belum ada, lalu menuliskan data aplikasi saat ini ke tab tersebut. PIN tetap disimpan lokal.',
       confirmLabel: 'Hubungkan & Sinkronkan',
       variant: 'primary',
       onConfirm: async () => {
@@ -1073,10 +1466,14 @@ export default function App() {
   const handleManualSyncToSheetRequest = () => {
     const sheet = data.profil.googleSheet;
     if (!sheet) return;
+    const description = isAdmin
+      ? `Seluruh 8 tab database — Siswa (${data.siswa.length}), Pembayaran (${data.pembayaran.length}), Rekap Mingguan, Rekap Bulanan, Cashflow (${data.pengeluaran.length}), Bendahara (${data.bendahara.length}), Pengaturan, dan Riwayat — di "${sheet.spreadsheetTitle}" akan diperbarui sesuai data aplikasi saat ini.`
+      : `Perubahan data kelas ${lockedKelas} — Siswa (${scopedSiswa.length}), Pembayaran (${scopedPembayaran.length}), dan Cashflow (${scopedPengeluaran.length}) — akan disinkronkan ke Google Sheets "${sheet.spreadsheetTitle}" tanpa menghapus data kelas lain.`;
+
     setConfirmState({
       open: true,
-      title: 'Ganti data di Google Sheets?',
-      description: `PERINGATAN: seluruh isi kolom yang digunakan pada tab Siswa, Pembayaran, Rekap Mingguan, Rekap Bulanan, dan Cashflow di "${sheet.spreadsheetTitle}" akan dihapus lalu diganti dengan data lokal (${data.siswa.length} siswa, ${data.pembayaran.length} pembayaran, ${data.pengeluaran.length} pengeluaran). Buat salinan spreadsheet sebelum melanjutkan. Gunakan hanya spreadsheet khusus KasKelas.`,
+      title: 'Sinkronkan Data ke Google Sheets?',
+      description,
       confirmLabel: 'Ya, Perbarui Google Sheets',
       variant: 'primary',
       onConfirm: async () => {
@@ -1097,10 +1494,14 @@ export default function App() {
   const handlePullFromSheetRequest = () => {
     const sheet = data.profil.googleSheet;
     if (!sheet) return;
+    const description = isAdmin
+      ? `Daftar siswa, pembayaran, pengeluaran kas, daftar bendahara, pengaturan tarif iuran, dan riwayat di aplikasi akan diperbarui mengikuti isi "${sheet.spreadsheetTitle}". PIN Admin & PIN lokal bendahara yang cocok tetap dipertahankan.`
+      : `Hanya data siswa, pembayaran, dan pengeluaran kas untuk kelas ${lockedKelas} yang akan dimuat ulang dari "${sheet.spreadsheetTitle}". Data kelas lain dan pengaturan tetap terjaga.`;
+
     setConfirmState({
       open: true,
       title: 'Ambil Data dari Google Sheets?',
-      description: `Daftar siswa, catatan pembayaran, dan pengeluaran kas di aplikasi akan diganti mengikuti isi tab Siswa, Pembayaran, dan Cashflow pada "${sheet.spreadsheetTitle}".`,
+      description,
       confirmLabel: 'Ya, Muat dari Sheet',
       variant: 'danger',
       onConfirm: async () => {
@@ -1114,30 +1515,102 @@ export default function App() {
         setIsSyncingSheets(true);
         try {
           const loaded = await loadDatabaseFromSheets(token, sheet.spreadsheetId);
-          setData((prev) => ({
-            ...prev,
-            siswa: loaded.siswa,
-            pembayaran: loaded.pembayaran,
-            pengeluaran: loaded.pengeluaran,
-            profil: {
-              ...prev.profil,
-              googleSheet: prev.profil.googleSheet
-                ? {
-                    ...prev.profil.googleSheet,
-                    spreadsheetTitle: loaded.spreadsheetTitle,
-                    lastSyncedAt: new Date().toISOString(),
-                  }
-                : null,
-            },
-            riwayat: appendLog(
-              prev,
-              'Muat dari Google Sheets',
-              `Memuat ${loaded.siswa.length} siswa, ${loaded.pembayaran.length} pembayaran, dan ${loaded.pengeluaran.length} pengeluaran dari "${loaded.spreadsheetTitle}".`
-            ),
-          }));
+
+          if (!isAdmin && lockedKelas) {
+            // Operator bendahara hanya memperbarui data miliknya (kelas lockedKelas)
+            const incomingClassSiswa = loaded.siswa.filter((s) =>
+              isSameClass(s.kelas, lockedKelas)
+            );
+            const incomingClassSiswaIds = new Set(incomingClassSiswa.map((s) => s.id));
+            const incomingClassPayments = loaded.pembayaran.filter((p) =>
+              incomingClassSiswaIds.has(p.siswa_id)
+            );
+            const incomingClassExpenses = loaded.pengeluaran.filter((e) =>
+              isSameClass(e.kelas, lockedKelas)
+            );
+
+            setData((prev) => {
+              const otherClassSiswa = prev.siswa.filter(
+                (s) => !isSameClass(s.kelas, lockedKelas)
+              );
+              const otherClassSiswaIds = new Set(otherClassSiswa.map((s) => s.id));
+              const otherClassPayments = prev.pembayaran.filter((p) =>
+                otherClassSiswaIds.has(p.siswa_id)
+              );
+              const otherClassExpenses = prev.pengeluaran.filter(
+                (e) => !isSameClass(e.kelas, lockedKelas)
+              );
+
+              return {
+                ...prev,
+                siswa: [...otherClassSiswa, ...incomingClassSiswa],
+                pembayaran: [...otherClassPayments, ...incomingClassPayments],
+                pengeluaran: [...otherClassExpenses, ...incomingClassExpenses],
+                profil: {
+                  ...prev.profil,
+                  googleSheet: prev.profil.googleSheet
+                    ? {
+                        ...prev.profil.googleSheet,
+                        spreadsheetTitle: loaded.spreadsheetTitle,
+                        lastSyncedAt: new Date().toISOString(),
+                      }
+                    : null,
+                },
+                riwayat: appendLog(
+                  prev,
+                  'Muat dari Google Sheets',
+                  `Memuat ${incomingClassSiswa.length} siswa, ${incomingClassPayments.length} pembayaran, dan ${incomingClassExpenses.length} pengeluaran untuk kelas ${lockedKelas}.`
+                ),
+              };
+            });
+
+            notify(
+              'success',
+              `Berhasil memuat ${incomingClassSiswa.length} siswa, ${incomingClassPayments.length} pembayaran, dan ${incomingClassExpenses.length} pengeluaran kelas ${lockedKelas}.`
+            );
+            return;
+          }
+
+          setData((prev) => {
+            const nextBendahara = loaded.bendahara
+              ? mergeBendaharaWithLocalPins(loaded.bendahara, prev.bendahara)
+              : prev.bendahara;
+            const nextPengaturan =
+              loaded.pengaturan && loaded.pengaturan.length > 0
+                ? loaded.pengaturan
+                : prev.pengaturan;
+            const baseRiwayat = loaded.riwayat ?? prev.riwayat;
+            const nextPrevForLog: AppData = { ...prev, riwayat: baseRiwayat };
+            return {
+              ...prev,
+              siswa: loaded.siswa,
+              pembayaran: loaded.pembayaran,
+              pengeluaran: loaded.pengeluaran,
+              bendahara: nextBendahara,
+              pengaturan: nextPengaturan,
+              profil: {
+                ...prev.profil,
+                nama_kelas: loaded.profilPatch?.nama_kelas || prev.profil.nama_kelas,
+                nama_bendahara:
+                  loaded.profilPatch?.nama_bendahara || prev.profil.nama_bendahara,
+                googleSheet: prev.profil.googleSheet
+                  ? {
+                      ...prev.profil.googleSheet,
+                      spreadsheetTitle: loaded.spreadsheetTitle,
+                      lastSyncedAt: new Date().toISOString(),
+                    }
+                  : null,
+              },
+              riwayat: appendLog(
+                nextPrevForLog,
+                'Muat dari Google Sheets',
+                `Memuat ${loaded.siswa.length} siswa, ${loaded.pembayaran.length} pembayaran, ${loaded.pengeluaran.length} pengeluaran${loaded.bendahara ? `, dan ${loaded.bendahara.length} bendahara` : ''} dari "${loaded.spreadsheetTitle}".`
+              ),
+            };
+          });
           notify(
             'success',
-            `Berhasil memuat ${loaded.siswa.length} siswa, ${loaded.pembayaran.length} pembayaran & ${loaded.pengeluaran.length} pengeluaran dari Google Sheets.`
+            `Berhasil memuat ${loaded.siswa.length} siswa, ${loaded.pembayaran.length} pembayaran, ${loaded.pengeluaran.length} pengeluaran${loaded.bendahara ? ` & ${loaded.bendahara.length} bendahara` : ''} dari Google Sheets.`
           );
         } catch (err) {
           handleGoogleSheetsError(err);
@@ -1149,25 +1622,53 @@ export default function App() {
   };
 
   const handleDisconnectSheet = () => {
+    if (!isAdmin) {
+      notify('error', 'Hanya Admin yang dapat melepas atau mengganti tautan Google Sheets.');
+      return;
+    }
     setData((prev) => ({
       ...prev,
       profil: { ...prev.profil, googleSheet: null },
+      riwayat: appendLog(
+        prev,
+        'Lepas Google Sheets',
+        'Menghapus tautan spreadsheet database dari aplikasi.'
+      ),
     }));
     notify('info', 'Tautan Google Sheets dilepas dari aplikasi.');
   };
 
-  if (isLocked && data.profil.pin) {
+  if (!activeSession) {
     return (
       <PinLockScreen
-        namaKelas={data.profil.nama_kelas}
-        expectedPin={data.profil.pin}
-        onUnlock={(enteredPin) => {
-          setIsLocked(false);
-          if (data.profil.pin && !isHashedPin(data.profil.pin)) {
-            void handleSetPin(enteredPin).catch(() =>
-              notify('error', 'PIN lama terbuka, tetapi peningkatan hash gagal. Perbarui PIN di Pengaturan.')
-            );
+        namaKelasDefault={data.profil.nama_kelas}
+        namaBendaharaDefault={data.profil.nama_bendahara}
+        adminPinHash={data.profil.pin}
+        bendaharaList={data.bendahara}
+        onClaimAdminPin={handleClaimAdminPinFromLogin}
+        onLoginSuccess={async (session, upgradedPin) => {
+          if (upgradedPin) {
+            const hashed = await hashPin(upgradedPin.plainPin);
+            if (upgradedPin.target === 'admin') {
+              setData((prev) => ({
+                ...prev,
+                profil: { ...prev.profil, pin: hashed },
+              }));
+            } else if (upgradedPin.bendaharaId) {
+              setData((prev) => ({
+                ...prev,
+                bendahara: prev.bendahara.map((b) =>
+                  b.id === upgradedPin.bendaharaId
+                    ? { ...b, pin_hash: hashed }
+                    : b
+                ),
+              }));
+            }
           }
+          setSettingsOpen(false);
+          setPaymentModalTarget(null);
+          setAdminClassFilter('semua');
+          setActiveSession(session);
         }}
       />
     );
@@ -1179,9 +1680,20 @@ export default function App() {
       <Sidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
-        onOpenSettings={() => setSettingsOpen(true)}
-        namaKelas={data.profil.nama_kelas}
-        namaBendahara={data.profil.nama_bendahara}
+        onOpenSettings={() => {
+          if (isAdmin) setSettingsOpen(true);
+        }}
+        userRole={activeSession.role}
+        theme={data.profil.theme}
+        onToggleTheme={handleToggleTheme}
+        onSwitchAccount={() => {
+          setSettingsOpen(false);
+          setPaymentModalTarget(null);
+          setAdminClassFilter('semua');
+          setActiveSession(null);
+        }}
+        namaKelas={activeNamaKelas}
+        namaBendahara={activeNamaBendahara}
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
       />
@@ -1197,19 +1709,54 @@ export default function App() {
 
         {/* Main Content Container */}
         <main className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-6 pb-12 space-y-6">
+          {/* Pemilih Filter Kelas Khusus Admin (ketika terdapat lebih dari 1 kelas) */}
+          {isAdmin && availableClasses.length > 1 && (
+            <div className="no-print bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-slate-600 dark:text-slate-400">
+                Cakupan Data Admin:{' '}
+                <strong className="text-slate-900 dark:text-slate-100">
+                  {effectiveAdminClassFilter === 'semua'
+                    ? `Semua Kelas (${availableClasses.length} kelas)`
+                    : `Kelas ${effectiveAdminClassFilter}`}
+                </strong>
+              </div>
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="admin-class-scope"
+                  className="text-xs font-medium text-slate-600 dark:text-slate-400"
+                >
+                  Filter Kelas:
+                </label>
+                <select
+                  id="admin-class-scope"
+                  value={effectiveAdminClassFilter}
+                  onChange={(e) => setAdminClassFilter(e.target.value)}
+                  className="min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-purple-600/30 focus:border-purple-600"
+                >
+                  <option value="semua">Semua Kelas</option>
+                  {availableClasses.map((cls) => (
+                    <option key={cls} value={cls}>
+                      Kelas {cls}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+
           {/* Active View */}
           {activeTab === 'ringkasan' && (
             <RingkasanTab
               selectedMonth={selectedMonth}
               onChangeMonth={setSelectedMonth}
-              namaKelas={data.profil.nama_kelas}
-              namaBendahara={data.profil.nama_bendahara}
-              siswaList={data.siswa}
+              namaKelas={activeNamaKelas}
+              namaBendahara={activeNamaBendahara}
+              siswaList={scopedSiswa}
               pengaturanList={data.pengaturan}
               rekapBulanTerpilih={rekapBulananTerpilih}
               rekapMingguIni={rekapMingguBerjalan}
-              pembayaranList={data.pembayaran}
-              pengeluaranList={data.pengeluaran}
+              pembayaranList={scopedPembayaran}
+              pengeluaranList={scopedPengeluaran}
               theme={data.profil.theme}
               onToggleTheme={handleToggleTheme}
               onRecalculate={handleRecalculate}
@@ -1227,6 +1774,7 @@ export default function App() {
                 setActiveTab('bulanan');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
+              isAdmin={isAdmin}
               userEmail={googleUserEmail}
               isAuthenticated={isGoogleAuthed}
               isLoggingIn={isLoggingInGoogle}
@@ -1263,7 +1811,10 @@ export default function App() {
 
           {activeTab === 'siswa' && (
             <SiswaTab
-              siswaList={data.siswa}
+              siswaList={scopedSiswa}
+              lockedKelas={lockedKelas}
+              defaultKelas={defaultInputKelas}
+              availableClasses={availableClasses}
               onAddSiswa={handleAddSiswa}
               onUpdateSiswa={handleUpdateSiswa}
               onDeactivateSiswa={handleDeactivateSiswa}
@@ -1277,8 +1828,8 @@ export default function App() {
               selectedMonday={selectedMonday}
               onChangeMonday={setSelectedMonday}
               rekap={rekapMingguanTerpilih}
-              namaKelas={data.profil.nama_kelas}
-              namaBendahara={data.profil.nama_bendahara}
+              namaKelas={activeNamaKelas}
+              namaBendahara={activeNamaBendahara}
               onEditStudentWeek={(item) =>
                 setPaymentModalTarget({
                   siswa: item.siswa,
@@ -1294,8 +1845,8 @@ export default function App() {
               selectedMonth={selectedMonth}
               onChangeMonth={setSelectedMonth}
               rekap={rekapBulananTerpilih}
-              namaKelas={data.profil.nama_kelas}
-              namaBendahara={data.profil.nama_bendahara}
+              namaKelas={activeNamaKelas}
+              namaBendahara={activeNamaBendahara}
               onEditCell={(siswa, mingguMulai) =>
                 setPaymentModalTarget({ siswa, mingguMulai })
               }
@@ -1305,11 +1856,14 @@ export default function App() {
 
           {activeTab === 'cashflow' && (
             <CashflowTab
-              pembayaranList={data.pembayaran}
-              pengeluaranList={data.pengeluaran}
-              siswaList={data.siswa}
-              namaKelas={data.profil.nama_kelas}
-              namaBendahara={data.profil.nama_bendahara}
+              pembayaranList={scopedPembayaran}
+              pengeluaranList={scopedPengeluaran}
+              siswaList={scopedSiswa}
+              namaKelas={activeNamaKelas}
+              namaBendahara={activeNamaBendahara}
+              lockedKelas={lockedKelas}
+              defaultKelas={defaultInputKelas}
+              availableClasses={availableClasses}
               onAddPengeluaran={handleAddPengeluaran}
               onUpdatePengeluaran={handleUpdatePengeluaran}
               onDeletePengeluaran={handleDeletePengeluaranRequest}
@@ -1319,41 +1873,51 @@ export default function App() {
         </main>
       </div>
 
-      {/* Payment Modal (Single Week, Advance Multi-Week, Past Arrears) */}
-      <PaymentModal
-        key={
-          paymentModalTarget
-            ? `${paymentModalTarget.siswa.id}_${paymentModalTarget.mingguMulai}`
-            : 'closed'
-        }
-        open={Boolean(paymentModalTarget)}
-        siswa={paymentModalTarget?.siswa ?? null}
-        mingguMulai={paymentModalTarget?.mingguMulai ?? selectedMonday}
-        allPembayaran={data.pembayaran}
-        pengaturan={data.pengaturan}
-        onClose={() => setPaymentModalTarget(null)}
-        onSaveSingle={upsertSinglePayment}
-        onDeletePayment={handleDeletePayment}
-        onSaveAdvance={handleSaveAdvancePayment}
-        onSettleArrears={handleSettleArrears}
-      />
+      {/* Payment Modal (Single Week, Advance Multi-Week, Past Arrears — hanya mount saat dibuka) */}
+      {paymentModalTarget && (
+        <PaymentModal
+          key={`${paymentModalTarget.siswa.id}_${paymentModalTarget.mingguMulai}`}
+          open={true}
+          siswa={paymentModalTarget.siswa}
+          mingguMulai={paymentModalTarget.mingguMulai}
+          allPembayaran={scopedPembayaran}
+          pengaturan={data.pengaturan}
+          onClose={() => setPaymentModalTarget(null)}
+          onSaveSingle={upsertSinglePayment}
+          onDeletePayment={handleDeletePayment}
+          onSaveAdvance={handleSaveAdvancePayment}
+          onSettleArrears={handleSettleArrears}
+        />
+      )}
 
-      {/* Settings & History Modal */}
-      <SettingsModal
-        key={settingsOpen ? 'settings-open' : 'settings-closed'}
-        open={settingsOpen}
-        data={data}
-        onClose={() => setSettingsOpen(false)}
-        onUpdateProfil={handleUpdateProfil}
-        onUpdateNominal={handleUpdateNominal}
-        onToggleTheme={handleToggleTheme}
-        onSetPin={handleSetPin}
-        onLockNow={() => setIsLocked(true)}
-        onRestoreBackup={handleRestoreBackup}
-        onRequestResetSeed={handleRequestResetSeed}
-        onRequestClearAll={handleRequestClearAll}
-        onNotify={notify}
-      />
+      {/* Settings & History Modal (Khusus Role Admin — lazy loaded saat dibuka) */}
+      {isAdmin && settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            key="settings-open"
+            open={true}
+            data={data}
+            onClose={() => setSettingsOpen(false)}
+            onUpdateProfil={handleUpdateProfil}
+            onUpdateNominal={handleUpdateNominal}
+            onToggleTheme={handleToggleTheme}
+            onSetPin={handleSetPin}
+            onLockNow={() => {
+              setSettingsOpen(false);
+              setPaymentModalTarget(null);
+              setAdminClassFilter('semua');
+              setActiveSession(null);
+            }}
+            onRestoreBackup={handleRestoreBackup}
+            onRequestResetSeed={handleRequestResetSeed}
+            onRequestClearAll={handleRequestClearAll}
+            onAddBendahara={handleAddBendahara}
+            onUpdateBendahara={handleUpdateBendahara}
+            onDeleteBendahara={handleDeleteBendaharaRequest}
+            onNotify={notify}
+          />
+        </Suspense>
+      )}
 
       {/* Confirmation Dialog */}
       <ConfirmDialog

@@ -1,5 +1,6 @@
-import { AppData, Pembayaran, PengaturanIuran, Pengeluaran, RiwayatLog, Siswa } from '../types';
+import { AkunBendahara, AppData, GoogleSheetLink, Pembayaran, PengaturanIuran, Pengeluaran, RiwayatLog, Siswa } from '../types';
 import { addDays, addWeeks, getMondayOfDate, getTodayString } from '../utils/dateAndFormat';
+import { isValidSpreadsheetId, sanitizeGoogleSheetUrl } from '../utils/security';
 
 export const STORAGE_KEY = 'kaskelas_iuran_sekolah_v1';
 const DEMO_FLAG_KEY = 'kaskelas_demo_data_v1';
@@ -243,17 +244,19 @@ export function createSeedData(): AppData {
   const pengeluaran: Pengeluaran[] = [
     {
       id: 'exp_1',
+      kelas: 'Kelas Contoh',
       tanggal: addDays(wMinus4, 2),
       keterangan: 'Pembelian spidol papan tulis (3 pcs) & penghapus',
       kategori: 'Perlengkapan Kelas',
       jumlah: 28000,
-      penanggung_jawab: 'Ibu Ratna (Bendahara)',
+      penanggung_jawab: 'Bendahara Contoh',
       catatan: 'Nota toko ATK sekolah',
       dibuat_pada: `${addDays(wMinus4, 2)}T10:30:00.000Z`,
       diubah_pada: `${addDays(wMinus4, 2)}T10:30:00.000Z`,
     },
     {
       id: 'exp_2',
+      kelas: 'Kelas Contoh',
       tanggal: addDays(wMinus2, 3),
       keterangan: 'Pembelian sapu ijuk, kemoceng & cairan pel kelas',
       kategori: 'Kebersihan',
@@ -265,17 +268,19 @@ export function createSeedData(): AppData {
     },
     {
       id: 'exp_3',
+      kelas: 'Kelas Contoh',
       tanggal: addDays(wMinus1, 1),
       keterangan: 'Fotokopi lembar latihan soal Matematika',
       kategori: 'Fotokopi & ATK',
       jumlah: 24000,
-      penanggung_jawab: 'Ibu Ratna (Bendahara)',
+      penanggung_jawab: 'Bendahara Contoh',
       catatan: '12 siswa × 4 lembar',
       dibuat_pada: `${addDays(wMinus1, 1)}T09:45:00.000Z`,
       diubah_pada: `${addDays(wMinus1, 1)}T09:45:00.000Z`,
     },
     {
       id: 'exp_4',
+      kelas: 'Kelas Contoh',
       tanggal: addDays(thisMonday, 1),
       keterangan: 'Contoh pengeluaran kegiatan kelas',
       kategori: 'Sosial & Jenguk',
@@ -298,13 +303,14 @@ export function createSeedData(): AppData {
   ];
 
   return {
-    version: 1,
+    version: 2,
     profil: {
       nama_kelas: 'Kelas Contoh',
       nama_bendahara: 'Bendahara Contoh',
       pin: null,
       theme: 'light',
     },
+    bendahara: [],
     siswa: useDemoData ? siswa : [],
     pembayaran: useDemoData ? pembayaran : [],
     pengeluaran: useDemoData ? pengeluaran : [],
@@ -326,27 +332,127 @@ export function normalizeAppData(
     return null;
   }
 
+  let safeGoogleSheet: GoogleSheetLink | null = null;
+  const rawSheet = parsed.profil?.googleSheet;
+  if (rawSheet && typeof rawSheet === 'object' && isValidSpreadsheetId(rawSheet.spreadsheetId)) {
+    const safeUrl = sanitizeGoogleSheetUrl(rawSheet.spreadsheetUrl, rawSheet.spreadsheetId);
+    if (safeUrl) {
+      safeGoogleSheet = {
+        spreadsheetId: rawSheet.spreadsheetId.trim(),
+        spreadsheetTitle:
+          typeof rawSheet.spreadsheetTitle === 'string' && rawSheet.spreadsheetTitle.trim()
+            ? rawSheet.spreadsheetTitle.trim()
+            : 'Database Iuran Sekolah',
+        spreadsheetUrl: safeUrl,
+        lastSyncedAt: typeof rawSheet.lastSyncedAt === 'string' ? rawSheet.lastSyncedAt : null,
+      };
+    }
+  }
+
+  const rawPin = typeof parsed.profil?.pin === 'string' && parsed.profil.pin.trim()
+    ? parsed.profil.pin.trim()
+    : null;
+
+  const nowIso = new Date().toISOString();
+  const seenBendaharaIds = new Set<string>();
+  const normalizedBendahara: AkunBendahara[] = Array.isArray(parsed.bendahara)
+    ? parsed.bendahara
+        .filter(
+          (item): item is AkunBendahara =>
+            Boolean(item && typeof item === 'object') &&
+            typeof item.nama_kelas === 'string' &&
+            item.nama_kelas.trim().length > 0 &&
+            typeof item.nama_bendahara === 'string' &&
+            item.nama_bendahara.trim().length > 0
+        )
+        .reduce<AkunBendahara[]>((acc, item, idx) => {
+          const id =
+            typeof item.id === 'string' && item.id.trim()
+              ? item.id.trim()
+              : `bnd_restored_${idx + 1}`;
+          if (seenBendaharaIds.has(id)) return acc;
+          seenBendaharaIds.add(id);
+          acc.push({
+            id,
+            nama_kelas: item.nama_kelas.trim(),
+            nama_bendahara: item.nama_bendahara.trim(),
+            pin_hash: typeof item.pin_hash === 'string' ? item.pin_hash.trim() : '',
+            aktif: item.aktif !== false,
+            dibuat_pada:
+              typeof item.dibuat_pada === 'string' && item.dibuat_pada.trim()
+                ? item.dibuat_pada
+                : nowIso,
+            diubah_pada:
+              typeof item.diubah_pada === 'string' && item.diubah_pada.trim()
+                ? item.diubah_pada
+                : nowIso,
+          });
+          return acc;
+        }, [])
+    : [];
+
+  const defaultKelas = (parsed.profil?.nama_kelas || 'Kelas Contoh').trim();
+
   return {
-    version: parsed.version ?? 1,
+    version: Math.max(2, Number(parsed.version) || 2),
     profil: {
-      nama_kelas: parsed.profil?.nama_kelas || 'Kelas Contoh',
+      nama_kelas: defaultKelas,
       nama_bendahara: parsed.profil?.nama_bendahara || 'Bendahara Kelas',
-      pin: parsed.profil?.pin ?? null,
+      pin: rawPin,
       theme: parsed.profil?.theme === 'dark' ? 'dark' : 'light',
-      googleSheet: parsed.profil?.googleSheet ?? null,
+      googleSheet: safeGoogleSheet,
     },
+    bendahara: normalizedBendahara,
     siswa: parsed.siswa.map((s) => ({
       ...s,
-      kelas: typeof s.kelas === 'string' ? s.kelas : 'Kelas Contoh',
+      kelas: typeof s.kelas === 'string' && s.kelas.trim() ? s.kelas.trim() : defaultKelas,
     })),
     pembayaran: parsed.pembayaran,
-    pengeluaran: Array.isArray(parsed.pengeluaran) ? parsed.pengeluaran : [],
+    pengeluaran: Array.isArray(parsed.pengeluaran)
+      ? parsed.pengeluaran.map((e) => ({
+          ...e,
+          kelas:
+            typeof e.kelas === 'string' && e.kelas.trim() ? e.kelas.trim() : defaultKelas,
+        }))
+      : [],
     pengaturan:
       parsed.pengaturan.length > 0
         ? parsed.pengaturan
         : [{ id: 'cfg_default', nominal_iuran: 5000, berlaku_mulai: '2020-01-01' }],
     riwayat: Array.isArray(parsed.riwayat) ? parsed.riwayat : [],
   };
+}
+
+/**
+ * Menggabungkan daftar bendahara dari Google Sheets / cadangan JSON (yang sengaja tidak membawa PIN)
+ * dengan hash PIN lokal yang sudah tersimpan di perangkat agar operator tetap bisa login tanpa reset massal.
+ */
+export function mergeBendaharaWithLocalPins(
+  incoming: AkunBendahara[],
+  existingLocal: AkunBendahara[]
+): AkunBendahara[] {
+  const byId = new Map<string, AkunBendahara>();
+  const byCompositeKey = new Map<string, AkunBendahara>();
+  for (const local of existingLocal) {
+    byId.set(local.id, local);
+    byCompositeKey.set(
+      `${local.nama_kelas.trim().toLowerCase()}::${local.nama_bendahara.trim().toLowerCase()}`,
+      local
+    );
+  }
+
+  return incoming.map((item) => {
+    if (item.pin_hash) return item;
+    const matched =
+      byId.get(item.id) ??
+      byCompositeKey.get(
+        `${item.nama_kelas.trim().toLowerCase()}::${item.nama_bendahara.trim().toLowerCase()}`
+      );
+    return {
+      ...item,
+      pin_hash: matched?.pin_hash || '',
+    };
+  });
 }
 
 export function loadAppData(): AppData {

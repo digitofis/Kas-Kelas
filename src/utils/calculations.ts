@@ -21,6 +21,7 @@ import {
   formatBulanTahun,
   formatRupiah,
   formatWeekRange,
+  getCurrentMonthString,
   getMondaysInMonth,
   getMondayOfDate,
   getSundayOfMonday,
@@ -341,37 +342,32 @@ function calculateMonthCollectedTotal(
   return total;
 }
 
-/**
- * Menghitung Rekap Bulanan lengkap untuk bulan YYYY-MM:
- * - Matriks siswa x Minggu ke-1 s.d. ke-4/5
- * - Pemasukan per minggu (untuk grafik batang)
- * - Aturan minggu lintas batas dua bulan: dihitung ke bulan tempat tanggal_bayar jatuh
- * - Ringkasan siswa dengan tunggakan terbanyak
- * - Perbandingan dengan bulan sebelumnya
- */
-export function calculateMonthlyRecap(
+function calculateMonthlyRecapInternal(
   tahunBulan: string,
-  siswaList: Siswa[],
+  sortedSiswa: Siswa[],
   pembayaranList: Pembayaran[],
-  pengaturanList: PengaturanIuran[]
+  paymentsByStudent: Map<string, Pembayaran[]>,
+  sortedPengaturan: PengaturanIuran[],
+  includePrevComparison: boolean,
+  precomputedEvalPerSiswa?: Map<string, Map<string, EvaluasiMingguSiswa>>
 ): RekapBulanan {
-  const sortedSiswa = sortSiswa(siswaList);
-  const sortedPengaturan = sortPengaturan(pengaturanList);
-  const paymentsByStudent = groupPaymentsByStudent(pembayaranList);
   const mondays = getMondaysInMonth(tahunBulan);
 
-  // Evaluasi seluruh siswa pada minggu-minggu bulan ini
-  const evalPerSiswa = new Map<string, Map<string, EvaluasiMingguSiswa>>();
-  for (const siswa of sortedSiswa) {
-    evalPerSiswa.set(
-      siswa.id,
-      evaluateStudentWeeksInternal(
-        siswa,
-        paymentsByStudent.get(siswa.id) ?? [],
-        sortedPengaturan,
-        mondays
-      )
-    );
+  // Gunakan hasil evaluasi pra-hitung jika tersedia agar tidak membangun ulang garis waktu tiap bulan
+  const evalPerSiswa =
+    precomputedEvalPerSiswa ?? new Map<string, Map<string, EvaluasiMingguSiswa>>();
+  if (!precomputedEvalPerSiswa) {
+    for (const siswa of sortedSiswa) {
+      evalPerSiswa.set(
+        siswa.id,
+        evaluateStudentWeeksInternal(
+          siswa,
+          paymentsByStudent.get(siswa.id) ?? [],
+          sortedPengaturan,
+          mondays
+        )
+      );
+    }
   }
 
   // Hitung ringkasan per minggu (kolom M1..M4/M5)
@@ -490,7 +486,7 @@ export function calculateMonthlyRecap(
     totalTarget > 0 ? Math.min(100, Math.round((totalTerkumpul / totalTarget) * 100)) : 0;
 
   // Ringkasan siswa dengan tunggakan terbanyak bulan ini
-  const topTunggakan = matriksSiswa
+  const siswaMenunggak = matriksSiswa
     .filter((row) => row.totalTunggakanSiswa > 0)
     .map((row) => ({
       siswa: row.siswa,
@@ -499,17 +495,35 @@ export function calculateMonthlyRecap(
         (c) => c.aktifDiMingguIni && c.sisaTunggakan > 0
       ).length,
     }))
-    .sort((a, b) => b.totalTunggakan - a.totalTunggakan)
-    .slice(0, 5);
+    .sort((a, b) => b.totalTunggakan - a.totalTunggakan);
 
-  // Perbandingan dengan bulan sebelumnya
-  const prevMonth = shiftMonth(tahunBulan, -1);
-  const totalBulanLalu = calculateMonthCollectedTotal(prevMonth, pembayaranList);
-  const selisih = totalTerkumpul - totalBulanLalu;
-  const persenPerubahan =
-    totalBulanLalu > 0 ? Math.round((selisih / totalBulanLalu) * 100) : null;
-  const arah: 'naik' | 'turun' | 'sama' =
-    selisih > 0 ? 'naik' : selisih < 0 ? 'turun' : 'sama';
+  const jumlahSiswaMenunggak = siswaMenunggak.length;
+  const topTunggakan = siswaMenunggak.slice(0, 5);
+
+  let perbandinganBulanLalu: RekapBulanan['perbandinganBulanLalu'] = {
+    bulanLaluLabel: '-',
+    totalBulanLalu: 0,
+    selisih: 0,
+    persenPerubahan: null,
+    arah: 'sama',
+  };
+
+  if (includePrevComparison) {
+    const prevMonth = shiftMonth(tahunBulan, -1);
+    const totalBulanLalu = calculateMonthCollectedTotal(prevMonth, pembayaranList);
+    const selisih = totalTerkumpul - totalBulanLalu;
+    const persenPerubahan =
+      totalBulanLalu > 0 ? Math.round((selisih / totalBulanLalu) * 100) : null;
+    const arah: 'naik' | 'turun' | 'sama' =
+      selisih > 0 ? 'naik' : selisih < 0 ? 'turun' : 'sama';
+    perbandinganBulanLalu = {
+      bulanLaluLabel: formatBulanTahun(prevMonth),
+      totalBulanLalu,
+      selisih,
+      persenPerubahan,
+      arah,
+    };
+  }
 
   return {
     tahunBulan,
@@ -520,15 +534,34 @@ export function calculateMonthlyRecap(
     totalTerkumpul,
     totalTunggakan,
     persentaseTerkumpul,
+    jumlahSiswaMenunggak,
     topTunggakan,
-    perbandinganBulanLalu: {
-      bulanLaluLabel: formatBulanTahun(prevMonth),
-      totalBulanLalu,
-      selisih,
-      persenPerubahan,
-      arah,
-    },
+    perbandinganBulanLalu,
   };
+}
+
+/**
+ * Menghitung Rekap Bulanan lengkap untuk bulan YYYY-MM:
+ * - Matriks siswa x Minggu ke-1 s.d. ke-4/5
+ * - Pemasukan per minggu (untuk grafik batang)
+ * - Aturan minggu lintas batas dua bulan: dihitung ke bulan tempat tanggal_bayar jatuh
+ * - Ringkasan siswa dengan tunggakan terbanyak
+ * - Perbandingan dengan bulan sebelumnya
+ */
+export function calculateMonthlyRecap(
+  tahunBulan: string,
+  siswaList: Siswa[],
+  pembayaranList: Pembayaran[],
+  pengaturanList: PengaturanIuran[]
+): RekapBulanan {
+  return calculateMonthlyRecapInternal(
+    tahunBulan,
+    sortSiswa(siswaList),
+    pembayaranList,
+    groupPaymentsByStudent(pembayaranList),
+    sortPengaturan(pengaturanList),
+    true
+  );
 }
 
 /**
@@ -667,7 +700,8 @@ export function calculateMonthlyCashflowSummary(
   let pemasukanBulan = 0;
   let jumlahTransaksiMasuk = 0;
   for (const p of pembayaranList) {
-    if (p.jumlah > 0 && (isAll || (p.tanggal_bayar || '').startsWith(tahunBulan))) {
+    const tgl = p.tanggal_bayar || p.minggu_mulai || '';
+    if (p.jumlah > 0 && (isAll || tgl.startsWith(tahunBulan))) {
       pemasukanBulan += p.jumlah;
       jumlahTransaksiMasuk++;
     }
@@ -721,7 +755,7 @@ export interface CashflowTrendPoint {
  * Mengumpulkan daftar bulan (YYYY-MM) terurut kronologis dari seluruh data pembayaran & pengeluaran
  * ditambah bulan acuan agar rentang bulan selalu kontinu.
  */
-export function collectActiveMonthsRange(
+function collectActiveMonthsRange(
   referenceMonth: string,
   pembayaranList: Pembayaran[],
   pengeluaranList: Pengeluaran[],
@@ -764,46 +798,57 @@ export function collectActiveMonthsRange(
 }
 
 /**
- * Menghitung tren pemasukan vs pengeluaran selama N bulan terakhir hingga endMonth (YYYY-MM),
- * atau seluruh bulan aktif jika endMonth === 'semua'.
+ * Menghitung tren pemasukan vs pengeluaran selama N bulan terakhir atau seluruh bulan aktif.
+ * Jika bulan terpilih sudah berada di dalam rentang aktif grafik, jendela bulan dipertahankan
+ * agar batang bulan lain tidak bergeser atau hilang saat diklik.
  */
 export function calculateCashflowTrend(
-  endMonth: string,
+  selectedPeriod: string,
   pembayaranList: Pembayaran[],
   pengeluaranList: Pengeluaran[],
   monthsCount = 6,
   referenceMonth?: string
 ): CashflowTrendPoint[] {
+  const ref = referenceMonth ?? getCurrentMonthString();
+  const activeRange = collectActiveMonthsRange(ref, pembayaranList, pengeluaranList, 12);
+  const latestAnchor = activeRange[activeRange.length - 1] ?? ref;
+
+  const baseMonths: string[] =
+    activeRange.length >= monthsCount
+      ? activeRange
+      : Array.from({ length: monthsCount }, (_, idx) =>
+          shiftMonth(latestAnchor, -(monthsCount - 1 - idx))
+        );
+
+  const baseStart = baseMonths[0];
+  const baseEnd = baseMonths[baseMonths.length - 1];
+
   let months: string[];
-  if (endMonth === 'semua') {
-    const ref = referenceMonth ?? new Date().toISOString().slice(0, 7);
-    const activeRange = collectActiveMonthsRange(ref, pembayaranList, pengeluaranList, 12);
-    if (activeRange.length < 6) {
-      const lastM = activeRange[activeRange.length - 1];
-      months = [];
-      for (let i = 5; i >= 0; i--) {
-        months.push(shiftMonth(lastM, -i));
-      }
-    } else {
-      months = activeRange;
-    }
+  if (selectedPeriod === 'semua') {
+    months = baseMonths;
+  } else if (selectedPeriod >= baseStart && selectedPeriod <= baseEnd) {
+    months = baseMonths;
+  } else if (selectedPeriod > baseEnd) {
+    months = Array.from({ length: monthsCount }, (_, idx) =>
+      shiftMonth(selectedPeriod, -(monthsCount - 1 - idx))
+    );
   } else {
-    months = [];
-    for (let i = monthsCount - 1; i >= 0; i--) {
-      months.push(shiftMonth(endMonth, -i));
-    }
+    months = Array.from({ length: monthsCount }, (_, idx) =>
+      shiftMonth(selectedPeriod, idx)
+    );
   }
 
   const pemasukanByMonth = new Map<string, number>();
   for (const p of pembayaranList) {
-    if (p.jumlah <= 0 || !p.tanggal_bayar) continue;
-    const key = p.tanggal_bayar.slice(0, 7);
+    const tgl = p.tanggal_bayar || p.minggu_mulai || '';
+    if (p.jumlah <= 0 || tgl.length < 7) continue;
+    const key = tgl.slice(0, 7);
     pemasukanByMonth.set(key, (pemasukanByMonth.get(key) ?? 0) + p.jumlah);
   }
 
   const pengeluaranByMonth = new Map<string, number>();
   for (const e of pengeluaranList) {
-    if (e.jumlah <= 0 || !e.tanggal) continue;
+    if (e.jumlah <= 0 || !e.tanggal || e.tanggal.length < 7) continue;
     const key = e.tanggal.slice(0, 7);
     pengeluaranByMonth.set(key, (pengeluaranByMonth.get(key) ?? 0) + e.jumlah);
   }
@@ -837,7 +882,8 @@ export interface RekapSemuaBulanResult {
 }
 
 /**
- * Menghitung rekap kas gabungan untuk seluruh bulan aktif (All Months).
+ * Menghitung rekap kas gabungan untuk seluruh bulan aktif (All Months)
+ * dengan pra-pengurutan sekali untuk efisiensi.
  */
 export function calculateAllMonthsKasRecap(
   referenceMonth: string,
@@ -853,6 +899,30 @@ export function calculateAllMonthsKasRecap(
     24
   );
 
+  const sortedSiswa = sortSiswa(siswaList);
+  const sortedPengaturan = sortPengaturan(pengaturanList);
+  const paymentsByStudent = groupPaymentsByStudent(pembayaranList);
+
+  // Evaluasi garis waktu kredit/iuran setiap siswa cukup SEKALI untuk seluruh bulan aktif
+  const allTargetMondays: string[] = [];
+  for (const m of months) {
+    for (const monday of getMondaysInMonth(m)) {
+      allTargetMondays.push(monday);
+    }
+  }
+  const sharedEvalPerSiswa = new Map<string, Map<string, EvaluasiMingguSiswa>>();
+  for (const siswa of sortedSiswa) {
+    sharedEvalPerSiswa.set(
+      siswa.id,
+      evaluateStudentWeeksInternal(
+        siswa,
+        paymentsByStudent.get(siswa.id) ?? [],
+        sortedPengaturan,
+        allTargetMondays
+      )
+    );
+  }
+
   let totalTarget = 0;
   let totalTerkumpul = 0;
   let totalTunggakan = 0;
@@ -862,7 +932,15 @@ export function calculateAllMonthsKasRecap(
   >();
 
   const perBulan: RingkasanKasPerBulanItem[] = months.map((m) => {
-    const r = calculateMonthlyRecap(m, siswaList, pembayaranList, pengaturanList);
+    const r = calculateMonthlyRecapInternal(
+      m,
+      sortedSiswa,
+      pembayaranList,
+      paymentsByStudent,
+      sortedPengaturan,
+      false,
+      sharedEvalPerSiswa
+    );
     totalTarget += r.totalTarget;
     totalTerkumpul += r.totalTerkumpul;
     totalTunggakan += r.totalTunggakan;
@@ -899,7 +977,7 @@ export function calculateAllMonthsKasRecap(
   const persentaseTerkumpul =
     totalTarget > 0 ? Math.min(100, Math.round((totalTerkumpul / totalTarget) * 100)) : 0;
 
-  const topTunggakan = Array.from(tunggakanPerSiswa.values()).sort(
+  const semuaMenunggak = Array.from(tunggakanPerSiswa.values()).sort(
     (a, b) => b.totalTunggakan - a.totalTunggakan
   );
 
@@ -913,7 +991,8 @@ export function calculateAllMonthsKasRecap(
       totalTerkumpul,
       totalTunggakan,
       persentaseTerkumpul,
-      topTunggakan,
+      jumlahSiswaMenunggak: semuaMenunggak.length,
+      topTunggakan: semuaMenunggak.slice(0, 5),
       perbandinganBulanLalu: {
         bulanLaluLabel: '-',
         totalBulanLalu: 0,

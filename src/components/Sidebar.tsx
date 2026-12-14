@@ -4,13 +4,18 @@ import {
   CalendarDays,
   ClipboardCheck,
   LayoutDashboard,
+  LogOut,
   Menu,
+  Moon,
   Settings,
+  ShieldCheck,
+  Sun,
+  UserCheck,
   Users,
   Wallet,
   X,
 } from 'lucide-react';
-import { TabId } from '../types';
+import { TabId, UserRole } from '../types';
 
 interface NavItem {
   id: TabId;
@@ -31,6 +36,10 @@ interface SidebarProps {
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
   onOpenSettings: () => void;
+  userRole: UserRole;
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
+  onSwitchAccount: () => void;
   namaKelas: string;
   namaBendahara: string;
   mobileOpen: boolean;
@@ -41,6 +50,10 @@ export function Sidebar({
   activeTab,
   onSelectTab,
   onOpenSettings,
+  userRole,
+  theme,
+  onToggleTheme,
+  onSwitchAccount,
   namaKelas,
   namaBendahara,
   mobileOpen,
@@ -57,6 +70,8 @@ export function Sidebar({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [mobileOpen, onCloseMobile]);
 
+  const isAdmin = userRole === 'admin';
+
   const renderSidebarContent = (isMobileDrawer: boolean) => (
     <>
       {/* Brand Header */}
@@ -72,9 +87,9 @@ export function Sidebar({
           <span className="block text-lg font-bold tracking-tight text-white leading-tight whitespace-nowrap">
             KasKelas
           </span>
-          {namaKelas.trim() && (
+          {(isAdmin || namaKelas.trim()) && (
             <span className="block text-xs font-medium text-amber-300 truncate mt-0.5">
-              {namaKelas}
+              {isAdmin ? 'Administration' : namaKelas}
             </span>
           )}
         </button>
@@ -129,25 +144,65 @@ export function Sidebar({
         })}
       </nav>
 
-      {/* Bottom Utility: Pengaturan */}
-      <div className="px-3 py-3 border-t border-purple-700/70 dark:border-purple-800/80 space-y-2 shrink-0">
-        <button
-          type="button"
-          onClick={() => {
-            if (isMobileDrawer) onCloseMobile();
-            onOpenSettings();
-          }}
-          className="w-full min-h-[44px] px-3 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium text-purple-100 hover:bg-purple-700/60 dark:hover:bg-purple-900/70 hover:text-white transition-colors text-left whitespace-nowrap"
-        >
-          <Settings className="w-5 h-5 shrink-0 text-purple-200" />
-          <span>Pengaturan</span>
-        </button>
-
-        {namaBendahara.trim() && (
-          <p className="px-3 pb-0.5 text-xs text-purple-200/90 truncate">
-            Bendahara: {namaBendahara}
-          </p>
+      {/* Bottom Utility: Role Info, Pengaturan (Admin-only), Tema & Ganti Akun */}
+      <div className="px-3 py-3 border-t border-purple-700/70 dark:border-purple-800/80 space-y-1.5 shrink-0">
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => {
+              if (isMobileDrawer) onCloseMobile();
+              onOpenSettings();
+            }}
+            className="w-full min-h-[42px] px-3 py-2 rounded-xl flex items-center gap-3 text-sm font-medium text-purple-100 hover:bg-purple-700/60 dark:hover:bg-purple-900/70 hover:text-white transition-colors text-left whitespace-nowrap"
+          >
+            <Settings className="w-4 h-4 shrink-0 text-purple-200" />
+            <span>Pengaturan</span>
+          </button>
         )}
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={theme === 'dark' ? 'Ganti ke mode terang' : 'Ganti ke mode gelap'}
+            title={theme === 'dark' ? 'Mode Terang' : 'Mode Gelap'}
+            className="min-h-[40px] min-w-[40px] px-2.5 rounded-xl flex items-center justify-center text-purple-200 hover:bg-purple-700/60 dark:hover:bg-purple-900/70 hover:text-white transition-colors shrink-0"
+          >
+            {theme === 'dark' ? (
+              <Sun className="w-4 h-4" />
+            ) : (
+              <Moon className="w-4 h-4" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (isMobileDrawer) onCloseMobile();
+              onSwitchAccount();
+            }}
+            className="flex-1 min-h-[40px] px-3 py-2 rounded-xl flex items-center gap-2 text-xs font-medium text-purple-100 hover:bg-purple-700/60 dark:hover:bg-purple-900/70 hover:text-white transition-colors text-left whitespace-nowrap"
+          >
+            <LogOut className="w-4 h-4 shrink-0 text-purple-200" />
+            <span className="truncate">Ganti Akun / Kunci</span>
+          </button>
+        </div>
+
+        <div className="px-3 pt-1.5 pb-0.5 border-t border-purple-700/50 dark:border-purple-800/70">
+          <p className="text-[11px] font-semibold text-amber-300 flex items-center gap-1.5 truncate">
+            {isAdmin ? (
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <UserCheck className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>{isAdmin ? 'Role: Admin' : 'Role: Operator (Bendahara)'}</span>
+          </p>
+          {!isAdmin && namaBendahara.trim() && (
+            <p className="mt-0.5 text-xs text-purple-200/90 truncate">
+              {namaBendahara}
+            </p>
+          )}
+        </div>
       </div>
     </>
   );

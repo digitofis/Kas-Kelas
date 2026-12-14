@@ -171,6 +171,7 @@ interface RingkasanTabProps {
   onJumpToCashflow: () => void;
   onJumpToBulanan: () => void;
   // Google Sheets props
+  isAdmin: boolean;
   userEmail: string | null;
   isAuthenticated: boolean;
   isLoggingIn: boolean;
@@ -202,6 +203,7 @@ export function RingkasanTab({
   onJumpToUnpaid,
   onJumpToCashflow,
   onJumpToBulanan,
+  isAdmin,
   userEmail,
   isAuthenticated,
   isLoggingIn,
@@ -427,6 +429,7 @@ export function RingkasanTab({
 
       {/* Bagian 1: Ringkasan Kas (sesuai filter bulan / semua bulan) */}
       <DashboardSummary
+        isAdmin={isAdmin}
         namaKelas={namaKelas}
         namaBendahara={namaBendahara}
         rekapBulanIni={activeKasRecap}
@@ -550,9 +553,7 @@ export function RingkasanTab({
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                {isAllMonths
-                  ? `Diagram Tren Cashflow (${trendData.length} Bulan)`
-                  : 'Diagram Tren Cashflow (6 Bulan)'}
+                Diagram Tren Cashflow ({trendData.length} Bulan)
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 Klik batang bulan untuk membuka rincian bulan tersebut
@@ -570,20 +571,20 @@ export function RingkasanTab({
             </div>
           </div>
 
-          {/* Readout Detail Bulan Aktif / Disorot */}
+          {/* Readout Detail Bulan Aktif / Disorot (tinggi tetap agar tidak pernah memicu layout shift / flicker saat hover) */}
           {activeTrendPoint && (
-            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-slate-800 dark:text-slate-200">
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 text-xs">
+              <span className="font-semibold text-slate-800 dark:text-slate-200 truncate shrink-0">
                 {activeTrendPoint.labelLengkap}
               </span>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums">
-                <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+              <div className="grid grid-cols-3 sm:flex sm:items-center gap-2 sm:gap-4 font-mono tabular-nums shrink-0">
+                <span className="text-emerald-700 dark:text-emerald-400 font-semibold whitespace-nowrap">
                   Masuk: {formatRupiah(activeTrendPoint.pemasukan)}
                 </span>
-                <span className="text-rose-700 dark:text-rose-400 font-semibold">
+                <span className="text-rose-700 dark:text-rose-400 font-semibold whitespace-nowrap">
                   Keluar: {formatRupiah(activeTrendPoint.pengeluaran)}
                 </span>
-                <span className="text-slate-700 dark:text-slate-300 font-semibold">
+                <span className="text-slate-700 dark:text-slate-300 font-semibold whitespace-nowrap">
                   Bersih: {activeTrendPoint.bersih > 0 ? '+' : ''}
                   {formatRupiah(activeTrendPoint.bersih)}
                 </span>
@@ -618,9 +619,11 @@ export function RingkasanTab({
                   style={{
                     gridTemplateColumns: `repeat(${trendData.length}, minmax(44px, 1fr))`,
                   }}
+                  onMouseLeave={() => setHoveredTrendMonth(null)}
                 >
                   {trendData.map((point) => {
                     const isSelected = !isAllMonths && point.tahunBulan === selectedMonth;
+                    const isHovered = hoveredTrendMonth === point.tahunBulan;
                     const inHeight =
                       point.pemasukan > 0
                         ? Math.max(6, Math.round((point.pemasukan / maxTrendValue) * 100))
@@ -635,21 +638,26 @@ export function RingkasanTab({
                         key={point.tahunBulan}
                         type="button"
                         onClick={() => handleSelectSpecificMonth(point.tahunBulan)}
-                        onMouseEnter={() => setHoveredTrendMonth(point.tahunBulan)}
-                        onMouseLeave={() => setHoveredTrendMonth(null)}
+                        onMouseEnter={() => {
+                          if (hoveredTrendMonth !== point.tahunBulan) {
+                            setHoveredTrendMonth(point.tahunBulan);
+                          }
+                        }}
                         onFocus={() => setHoveredTrendMonth(point.tahunBulan)}
                         onBlur={() => setHoveredTrendMonth(null)}
                         className={`group flex flex-col items-center rounded-xl px-1 pt-1 pb-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 ${
                           isSelected
                             ? 'bg-purple-50/90 dark:bg-purple-950/40'
-                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                            : isHovered
+                              ? 'bg-slate-50 dark:bg-slate-800/50'
+                              : ''
                         }`}
                       >
-                        <div className="w-full h-40 flex items-end justify-center gap-1 sm:gap-1.5 px-0.5">
+                        <div className="w-full h-40 flex items-end justify-center gap-1 sm:gap-1.5 px-0.5 pointer-events-none">
                           <div className="w-1/2 max-w-[18px] h-full flex items-end">
                             <div
                               style={{ height: `${inHeight}%` }}
-                              className={`w-full rounded-t-md transition-all ${
+                              className={`w-full rounded-t-md transition-colors ${
                                 isSelected
                                   ? 'bg-emerald-600 dark:bg-emerald-400'
                                   : 'bg-emerald-500/80 dark:bg-emerald-500/75 group-hover:bg-emerald-600'
@@ -659,7 +667,7 @@ export function RingkasanTab({
                           <div className="w-1/2 max-w-[18px] h-full flex items-end">
                             <div
                               style={{ height: `${outHeight}%` }}
-                              className={`w-full rounded-t-md transition-all ${
+                              className={`w-full rounded-t-md transition-colors ${
                                 isSelected
                                   ? 'bg-rose-600 dark:bg-rose-400'
                                   : 'bg-rose-500/80 dark:bg-rose-500/75 group-hover:bg-rose-600'
@@ -668,7 +676,7 @@ export function RingkasanTab({
                           </div>
                         </div>
                         <span
-                          className={`mt-2 text-[11px] whitespace-nowrap ${
+                          className={`mt-2 text-[11px] whitespace-nowrap pointer-events-none ${
                             isSelected
                               ? 'font-bold text-purple-700 dark:text-purple-300'
                               : 'font-medium text-slate-500 dark:text-slate-400'
@@ -895,6 +903,7 @@ export function RingkasanTab({
 
       {/* Bagian 4: Panel Database Google Sheets */}
       <GoogleSheetsPanel
+        isAdmin={isAdmin}
         userEmail={userEmail}
         isAuthenticated={isAuthenticated}
         isLoggingIn={isLoggingIn}

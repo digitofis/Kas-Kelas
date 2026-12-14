@@ -3,6 +3,7 @@ import { RekapBulanan, RekapMingguan } from '../types';
 import { formatBulanTahun, formatRupiah, formatWeekRangeShort } from '../utils/dateAndFormat';
 
 interface DashboardSummaryProps {
+  isAdmin?: boolean;
   namaKelas: string;
   namaBendahara: string;
   rekapBulanIni: RekapBulanan;
@@ -16,6 +17,7 @@ interface DashboardSummaryProps {
 }
 
 export function DashboardSummary({
+  isAdmin = false,
   namaKelas,
   namaBendahara,
   rekapBulanIni,
@@ -44,7 +46,7 @@ export function DashboardSummary({
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
             <span className="font-medium text-slate-700 dark:text-slate-300">{namaKelas}</span>
             <span aria-hidden="true">·</span>
-            <span>{namaBendahara}</span>
+            <span>{isAdmin ? 'Administration' : namaBendahara}</span>
             <span aria-hidden="true">·</span>
             <span>Iuran {formatRupiah(rekapMingguIni.nominalIuran)}/minggu</span>
             <span aria-hidden="true">·</span>
@@ -121,7 +123,7 @@ export function DashboardSummary({
               ? isAllMonths
                 ? 'Semua kewajiban kas sudah lunas'
                 : 'Semua kewajiban bulan ini lunas'
-              : `${rekapBulanIni.topTunggakan.length} siswa masih memiliki sisa iuran`}
+              : `${rekapBulanIni.jumlahSiswaMenunggak} siswa masih memiliki sisa iuran`}
           </p>
         </div>
 

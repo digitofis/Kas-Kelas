@@ -24,6 +24,7 @@ import {
   getTodayString,
 } from '../utils/dateAndFormat';
 import { buildWhatsAppReminderText } from '../utils/calculations';
+import { paginateItems, PaginationBar } from './PaginationBar';
 
 interface RekapMingguanTabProps {
   selectedMonday: string;
@@ -46,6 +47,8 @@ export function RekapMingguanTab({
 }: RekapMingguanTabProps) {
   const [copied, setCopied] = useState(false);
   const [showPreviewWa, setShowPreviewWa] = useState(false);
+  const [unpaidPage, setUnpaidPage] = useState(1);
+  const [rincianPage, setRincianPage] = useState(1);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -61,6 +64,16 @@ export function RekapMingguanTab({
   const waText = useMemo(
     () => buildWhatsAppReminderText(rekap, namaKelas, namaBendahara),
     [rekap, namaKelas, namaBendahara]
+  );
+
+  const { pageItems: pagedBelumBayar, safePage: safeUnpaidPage } = useMemo(
+    () => paginateItems(rekap.daftarBelumBayar, unpaidPage),
+    [rekap.daftarBelumBayar, unpaidPage]
+  );
+
+  const { pageItems: pagedRincian, safePage: safeRincianPage } = useMemo(
+    () => paginateItems(rekap.rincian, rincianPage),
+    [rekap.rincian, rincianPage]
   );
 
   const handleCopyWhatsApp = async () => {
@@ -319,8 +332,9 @@ export function RekapMingguanTab({
             </p>
           </div>
         ) : (
-          <div className="divide-y divide-slate-200/80 dark:divide-slate-800">
-            {rekap.daftarBelumBayar.map((item) => (
+          <>
+            <div className="divide-y divide-slate-200/80 dark:divide-slate-800">
+              {pagedBelumBayar.map((item) => (
               <div
                 key={item.siswa.id}
                 className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3"
@@ -362,7 +376,14 @@ export function RekapMingguanTab({
                 </button>
               </div>
             ))}
-          </div>
+            </div>
+            <PaginationBar
+              currentPage={safeUnpaidPage}
+              totalItems={rekap.daftarBelumBayar.length}
+              onPageChange={setUnpaidPage}
+              itemLabel="siswa belum lunas"
+            />
+          </>
         )}
       </div>
 
@@ -395,7 +416,7 @@ export function RekapMingguanTab({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800 text-sm">
-                {rekap.rincian.map((item) => {
+                {pagedRincian.map((item) => {
                   return (
                     <tr
                       key={item.siswa.id}
@@ -454,6 +475,12 @@ export function RekapMingguanTab({
                 })}
               </tbody>
             </table>
+            <PaginationBar
+              currentPage={safeRincianPage}
+              totalItems={rekap.rincian.length}
+              onPageChange={setRincianPage}
+              itemLabel="siswa"
+            />
           </div>
         )}
       </div>

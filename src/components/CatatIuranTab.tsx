@@ -19,6 +19,7 @@ import {
   getStatusTextClass,
   getTodayString,
 } from '../utils/dateAndFormat';
+import { paginateItems, PaginationBar } from './PaginationBar';
 
 interface CatatIuranTabProps {
   selectedMonday: string;
@@ -44,6 +45,7 @@ export function CatatIuranTab({
   onGoToSiswaTab,
 }: CatatIuranTabProps) {
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
 
   const currentMonday = getMondayOfDate(getTodayString());
   const isCurrentWeek = selectedMonday === currentMonday;
@@ -62,6 +64,11 @@ export function CatatIuranTab({
       );
     });
   }, [rekap.rincian, search, statusFilter]);
+
+  const { pageItems: pagedList, safePage } = useMemo(
+    () => paginateItems(filteredList, page),
+    [filteredList, page]
+  );
 
   const unpaidActiveCount = rekap.daftarBelumBayar.length;
 
@@ -199,7 +206,10 @@ export function CatatIuranTab({
             <button
               key={tab.id}
               type="button"
-              onClick={() => onChangeStatusFilter(tab.id)}
+              onClick={() => {
+                onChangeStatusFilter(tab.id);
+                setPage(1);
+              }}
               className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 tabular-nums ${
                 statusFilter === tab.id
                   ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
@@ -216,7 +226,10 @@ export function CatatIuranTab({
           <input
             type="search"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
             placeholder="Cari nama, kelas, atau absen..."
             className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-600"
           />
@@ -258,8 +271,9 @@ export function CatatIuranTab({
           </button>
         </div>
       ) : (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl divide-y divide-slate-200/80 dark:divide-slate-800 overflow-hidden">
-          {filteredList.map((item) => {
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+          <div className="divide-y divide-slate-200/80 dark:divide-slate-800">
+            {pagedList.map((item) => {
             return (
               <div
                 key={item.siswa.id}
@@ -374,6 +388,13 @@ export function CatatIuranTab({
               </div>
             );
           })}
+          </div>
+          <PaginationBar
+            currentPage={safePage}
+            totalItems={filteredList.length}
+            onPageChange={setPage}
+            itemLabel="siswa"
+          />
         </div>
       )}
     </div>

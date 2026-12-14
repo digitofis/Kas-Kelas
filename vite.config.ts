@@ -4,11 +4,46 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+const VIRTUAL_FIREBASE_CONFIG_ID = 'virtual:firebase-auth-config';
+const RESOLVED_VIRTUAL_FIREBASE_CONFIG_ID = `\0${VIRTUAL_FIREBASE_CONFIG_ID}`;
+
+function loadMinimalFirebaseAuthConfig() {
+  const configPath = path.resolve(__dirname, 'firebase-applet-config.json');
+  if (!fs.existsSync(configPath)) {
+    return { apiKey: '', authDomain: '', projectId: '', appId: '' };
+  }
+  const raw = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as Record<string, unknown>;
+  // Hanya kirim 4 field publik minimal yang wajib untuk Firebase Auth di browser.
+  // Field lain seperti oAuthClientId, storageBucket, messagingSenderId, dsb. tidak ikut di-bundle.
+  return {
+    apiKey: typeof raw.apiKey === 'string' ? raw.apiKey : '',
+    authDomain: typeof raw.authDomain === 'string' ? raw.authDomain : '',
+    projectId: typeof raw.projectId === 'string' ? raw.projectId : '',
+    appId: typeof raw.appId === 'string' ? raw.appId : '',
+  };
+}
+
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'minimal-firebase-auth-config',
+        resolveId(id: string) {
+          if (id === VIRTUAL_FIREBASE_CONFIG_ID) {
+            return RESOLVED_VIRTUAL_FIREBASE_CONFIG_ID;
+          }
+          return null;
+        },
+        load(id: string) {
+          if (id === RESOLVED_VIRTUAL_FIREBASE_CONFIG_ID) {
+            const minimalConfig = loadMinimalFirebaseAuthConfig();
+            return `export default ${JSON.stringify(minimalConfig)};`;
+          }
+          return null;
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -33,7 +68,23 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    build: {
+      sourcemap: false,
+    },
     server: {
+      fs: {
+        // Cegah akses HTTP langsung ke file konfigurasi proyek dari browser
+        deny: [
+          '.env',
+          '.env.*',
+          '*.{crt,pem}',
+          '**/.git/**',
+          '**/firebase-applet-config.json',
+          '**/package.json',
+          '**/tsconfig.json',
+          '**/metadata.json',
+        ],
+      },
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

@@ -21,6 +21,8 @@ export type KategoriPengeluaran = (typeof KATEGORI_PENGELUARAN_LIST)[number];
 
 export interface Pengeluaran {
   id: string;
+  /** Nama kelas pemilik catatan pengeluaran (untuk isolasi data per bendahara) */
+  kelas: string;
   /** Tanggal pengeluaran (YYYY-MM-DD) */
   tanggal: string;
   keterangan: string;
@@ -80,9 +82,30 @@ export interface GoogleSheetLink {
   lastSyncedAt: string | null;
 }
 
+export type UserRole = 'admin' | 'user';
+
+export interface AkunBendahara {
+  id: string;
+  nama_kelas: string;
+  nama_bendahara: string;
+  /** Hash PBKDF2-SHA-256 PIN bendahara yang di-assign oleh Admin */
+  pin_hash: string;
+  aktif: boolean;
+  dibuat_pada: string;
+  diubah_pada: string;
+}
+
+export interface ActiveSession {
+  role: UserRole;
+  bendaharaId: string | null;
+  nama_kelas: string;
+  nama_bendahara: string;
+}
+
 export interface ProfilKelas {
   nama_kelas: string;
   nama_bendahara: string;
+  /** Hash PBKDF2-SHA-256 PIN Admin */
   pin: string | null;
   theme: 'light' | 'dark';
   googleSheet?: GoogleSheetLink | null;
@@ -91,6 +114,8 @@ export interface ProfilKelas {
 export interface AppData {
   version: number;
   profil: ProfilKelas;
+  /** Daftar akun operator bendahara (Role User) yang ditambahkan dan di-assign oleh Admin */
+  bendahara: AkunBendahara[];
   siswa: Siswa[];
   pembayaran: Pembayaran[];
   pengeluaran: Pengeluaran[];
@@ -182,6 +207,7 @@ export interface RekapBulanan {
   totalTerkumpul: number;
   totalTunggakan: number;
   persentaseTerkumpul: number;
+  jumlahSiswaMenunggak: number;
   topTunggakan: {
     siswa: Siswa;
     totalTunggakan: number;

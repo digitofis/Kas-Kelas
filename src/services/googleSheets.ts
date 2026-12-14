@@ -1,12 +1,15 @@
 import {
+  AkunBendahara,
   AppData,
   GoogleSheetLink,
   KATEGORI_PENGELUARAN_LIST,
   KategoriPengeluaran,
   Pembayaran,
+  PengaturanIuran,
   Pengeluaran,
   RekapBulanan,
   RekapMingguan,
+  RiwayatLog,
   Siswa,
   StatusPembayaran,
 } from '../types';
@@ -29,6 +32,9 @@ export const SHEET_TABS = {
   REKAP_MINGGUAN: 'Rekap Mingguan',
   REKAP_BULANAN: 'Rekap Bulanan',
   CASHFLOW: 'Cashflow',
+  BENDAHARA: 'Bendahara',
+  PENGATURAN: 'Pengaturan',
+  RIWAYAT: 'Riwayat',
 } as const;
 
 export class SheetsAuthExpiredError extends Error {
@@ -146,6 +152,9 @@ export async function createDatabaseSpreadsheet(
           { properties: { title: SHEET_TABS.REKAP_MINGGUAN, gridProperties: { frozenRowCount: 1 } } },
           { properties: { title: SHEET_TABS.REKAP_BULANAN, gridProperties: { frozenRowCount: 1 } } },
           { properties: { title: SHEET_TABS.CASHFLOW, gridProperties: { frozenRowCount: 1 } } },
+          { properties: { title: SHEET_TABS.BENDAHARA, gridProperties: { frozenRowCount: 1 } } },
+          { properties: { title: SHEET_TABS.PENGATURAN, gridProperties: { frozenRowCount: 1 } } },
+          { properties: { title: SHEET_TABS.RIWAYAT, gridProperties: { frozenRowCount: 1 } } },
         ],
       }),
     }
@@ -354,6 +363,7 @@ function buildCashflowRows(
     [],
     [
       'ID Pengeluaran',
+      'Kelas',
       'Tanggal',
       'Keterangan',
       'Kategori',
@@ -368,6 +378,7 @@ function buildCashflowRows(
   for (const item of sorted) {
     rows.push([
       item.id,
+      item.kelas || namaKelas || '',
       item.tanggal,
       item.keterangan,
       item.kategori,
@@ -382,9 +393,75 @@ function buildCashflowRows(
   return rows;
 }
 
+function buildBendaharaRows(bendaharaList: AkunBendahara[]): (string | number)[][] {
+  // Catatan keamanan: PIN / hash PIN TIDAK pernah ditulis ke Google Sheets.
+  // Hanya metadata kelas, nama bendahara, status aktif, dan status ketersediaan PIN yang disinkronkan.
+  const header = [
+    'ID Bendahara',
+    'Nama Kelas',
+    'Nama Bendahara',
+    'Status Aktif',
+    'Status PIN',
+    'Dibuat Pada',
+    'Diubah Pada',
+  ];
+
+  const sorted = [...bendaharaList].sort((a, b) => {
+    const kelasCmp = a.nama_kelas.localeCompare(b.nama_kelas, 'id');
+    if (kelasCmp !== 0) return kelasCmp;
+    return a.nama_bendahara.localeCompare(b.nama_bendahara, 'id');
+  });
+
+  const rows = sorted.map((b) => [
+    b.id,
+    b.nama_kelas,
+    b.nama_bendahara,
+    b.aktif ? 'Aktif' : 'Nonaktif',
+    b.pin_hash ? 'Aktif (Lokal)' : 'Belum Diatur',
+    b.dibuat_pada,
+    b.diubah_pada,
+  ]);
+
+  return [header, ...rows];
+}
+
+function buildPengaturanRows(data: AppData): (string | number)[][] {
+  const sortedCfg = [...data.pengaturan].sort((a, b) =>
+    a.berlaku_mulai.localeCompare(b.berlaku_mulai)
+  );
+
+  const rows: (string | number)[][] = [
+    ['PENGATURAN & PROFIL KASKELAS', 'Nilai'],
+    ['Nama Kelas Utama', data.profil.nama_kelas],
+    ['Nama Penanggung Jawab / Admin', data.profil.nama_bendahara],
+    ['Jumlah Bendahara Terdaftar', data.bendahara.length],
+    ['Versi Skema Data', data.version],
+    [],
+    ['ID Pengaturan', 'Berlaku Mulai (Senin)', 'Nominal Iuran (Rp)'],
+  ];
+
+  for (const cfg of sortedCfg) {
+    rows.push([cfg.id, cfg.berlaku_mulai, cfg.nominal_iuran]);
+  }
+
+  return rows;
+}
+
+function buildRiwayatRows(riwayatList: RiwayatLog[]): (string | number)[][] {
+  const header = ['ID Log', 'Waktu (ISO)', 'Aksi', 'Detail', 'Pelaku / Role'];
+  const rows = riwayatList.slice(0, 150).map((log) => [
+    log.id,
+    log.waktu,
+    log.aksi,
+    log.detail,
+    log.pelaku,
+  ]);
+  return [header, ...rows];
+}
+
 /**
- * Writes app-owned ranges only. Use RAW so user-provided values are never evaluated
- * as formulas. Rows are updated in-place; this does not clear unrelated columns.
+ * Menulis seluruh database (Siswa, Pembayaran, Rekap Mingguan, Rekap Bulanan, Cashflow,
+ * Bendahara, Pengaturan, dan Riwayat) ke Google Sheets secara bersih.
  */
 export async function syncDatabaseToSheets(
   accessToken: string,
@@ -395,7 +472,34 @@ export async function syncDatabaseToSheets(
 ): Promise<{ spreadsheetTitle: string; syncedAt: string }> {
   const meta = await ensureDatabaseTabs(accessToken, spreadsheetId);
 
-  const appRows = [
+  const rangesToClear = [
+    `'${SHEET_TABS.SISWA}'!A:Z`,
+    `'${SHEET_TABS.PEMBAYARAN}'!A:Z`,
+    `'${SHEET_TABS.REKAP_MINGGUAN}'!A:Z`,
+    `'${SHEET_TABS.REKAP_BULANAN}'!A:Z`,
+    `'${SHEET_TABS.CASHFLOW}'!A:Z`,
+    `'${SHEET_TABS.BENDAHARA}'!A:Z`,
+    `'${SHEET_TABS.PENGATURAN}'!A:Z`,
+    `'${SHEET_TABS.RIWAYAT}'!A:Z`,
+  ];
+
+  await sheetsFetch(
+    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchClear`,
+    accessToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({ ranges: rangesToClear }),
+    }
+  );
+
+  await sheetsFetch(
+    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`,
+    accessToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        valueInputOption: 'RAW',
+        data: [
           {
             range: `'${SHEET_TABS.SISWA}'!A1`,
             values: buildSiswaRows(data.siswa),
@@ -420,31 +524,19 @@ export async function syncDatabaseToSheets(
               data.profil.nama_kelas
             ),
           },
-  ];
-
-  // The sync intentionally clears the app-owned data columns in each same-named tab
-  // to remove stale rows. Only use a dedicated spreadsheet: same-named tabs are replaced.
-  const endColumns: Record<string, string> = {
-    [SHEET_TABS.SISWA]: 'H',
-    [SHEET_TABS.PEMBAYARAN]: 'K',
-    [SHEET_TABS.REKAP_MINGGUAN]: 'J',
-    [SHEET_TABS.REKAP_BULANAN]: 'Z',
-    [SHEET_TABS.CASHFLOW]: 'I',
-  };
-  const clearRanges = Object.entries(endColumns).map(([tab, col]) => `'${tab}'!A:${col}`);
-  await sheetsFetch(
-    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchClear`,
-    accessToken,
-    { method: 'POST', body: JSON.stringify({ ranges: clearRanges }) }
-  );
-  await sheetsFetch(
-    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`,
-    accessToken,
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        valueInputOption: 'RAW',
-        data: appRows,
+          {
+            range: `'${SHEET_TABS.BENDAHARA}'!A1`,
+            values: buildBendaharaRows(data.bendahara),
+          },
+          {
+            range: `'${SHEET_TABS.PENGATURAN}'!A1`,
+            values: buildPengaturanRows(data),
+          },
+          {
+            range: `'${SHEET_TABS.RIWAYAT}'!A1`,
+            values: buildRiwayatRows(data.riwayat),
+          },
+        ],
       }),
     }
   );
@@ -456,8 +548,8 @@ export async function syncDatabaseToSheets(
 }
 
 /**
- * Membaca data dari tab Siswa dan Pembayaran di Google Sheets agar perubahan dari
- * spreadsheet dapat langsung dimuat ulang ke aplikasi.
+ * Membaca data dari tab Siswa, Pembayaran, Cashflow, Bendahara, Pengaturan, dan Riwayat
+ * di Google Sheets agar perubahan dari spreadsheet dapat langsung dimuat ulang ke aplikasi.
  */
 export async function loadDatabaseFromSheets(
   accessToken: string,
@@ -467,12 +559,19 @@ export async function loadDatabaseFromSheets(
   siswa: Siswa[];
   pembayaran: Pembayaran[];
   pengeluaran: Pengeluaran[];
+  bendahara: AkunBendahara[] | null;
+  pengaturan: PengaturanIuran[] | null;
+  profilPatch: { nama_kelas?: string; nama_bendahara?: string } | null;
+  riwayat: RiwayatLog[] | null;
 }> {
   const meta = await ensureDatabaseTabs(accessToken, spreadsheetId);
   const rangesParam = [
     `'${SHEET_TABS.SISWA}'!A1:H`,
     `'${SHEET_TABS.PEMBAYARAN}'!A1:K`,
-    `'${SHEET_TABS.CASHFLOW}'!A1:I`,
+    `'${SHEET_TABS.CASHFLOW}'!A1:J`,
+    `'${SHEET_TABS.BENDAHARA}'!A1:G`,
+    `'${SHEET_TABS.PENGATURAN}'!A1:C`,
+    `'${SHEET_TABS.RIWAYAT}'!A1:E`,
   ]
     .map((r) => `ranges=${encodeURIComponent(r)}`)
     .join('&');
@@ -487,6 +586,10 @@ export async function loadDatabaseFromSheets(
   const siswaSheet = res.valueRanges?.[0]?.values || [];
   const pembayaranSheet = res.valueRanges?.[1]?.values || [];
   const cashflowSheet = res.valueRanges?.[2]?.values || [];
+  const bendaharaSheet = res.valueRanges?.[3]?.values || [];
+  const pengaturanSheet = res.valueRanges?.[4]?.values || [];
+  const riwayatSheet = res.valueRanges?.[5]?.values || [];
+
   const siswaHeader = siswaSheet[0] || [];
   const siswaRaw = siswaSheet.slice(1);
   const pembayaranHeader = pembayaranSheet[0] || [];
@@ -570,38 +673,128 @@ export async function loadDatabaseFromSheets(
 
   const validKategori = new Set<string>(KATEGORI_PENGELUARAN_LIST);
 
+  const cashflowHeaderKelas = (cashflowSheet[0]?.[1] || '').trim();
   const pengeluaran: Pengeluaran[] = [];
   const expHeaderIdx = cashflowSheet.findIndex((row) =>
     (row[0] || '').toLowerCase().includes('id pengeluaran')
   );
   if (expHeaderIdx >= 0) {
+    const expHeader = cashflowSheet[expHeaderIdx] || [];
+    const expHasKelasCol = (expHeader[1] || '').toLowerCase().includes('kelas');
+    const eOff = expHasKelasCol ? 1 : 0;
     const expRows = cashflowSheet.slice(expHeaderIdx + 1);
     for (let i = 0; i < expRows.length; i++) {
       const row = expRows[i];
-      const keterangan = (row[2] || '').trim();
+      const keterangan = (row[2 + eOff] || '').trim();
       if (!keterangan) continue;
-      const rawTgl = (row[1] || '').trim();
+      const kelas = expHasKelasCol
+        ? (row[1] || '').trim() || cashflowHeaderKelas
+        : cashflowHeaderKelas;
+      const rawTgl = (row[1 + eOff] || '').trim();
       const tanggal = /^\d{4}-\d{2}-\d{2}$/.test(rawTgl) ? rawTgl : getTodayString();
-      const rawKat = (row[3] || '').trim();
+      const rawKat = (row[3 + eOff] || '').trim();
       const kategori: KategoriPengeluaran = validKategori.has(rawKat)
         ? (rawKat as KategoriPengeluaran)
         : 'Lainnya';
-      const jumlahNum = Number(String(row[4] || '0').replace(/[^0-9.-]/g, ''));
+      const jumlahNum = Number(String(row[4 + eOff] || '0').replace(/[^0-9.-]/g, ''));
       const jumlah = Number.isFinite(jumlahNum) ? Math.max(0, Math.round(jumlahNum)) : 0;
       if (jumlah <= 0) continue;
 
       pengeluaran.push({
         id: (row[0] || '').trim() || `exp_sheet_${i + 1}`,
+        kelas,
         tanggal,
         keterangan,
         kategori,
         jumlah,
-        penanggung_jawab: (row[5] || '').trim(),
-        catatan: (row[6] || '').trim(),
-        dibuat_pada: (row[7] || '').trim() || nowIso,
-        diubah_pada: (row[8] || '').trim() || nowIso,
+        penanggung_jawab: (row[5 + eOff] || '').trim(),
+        catatan: (row[6 + eOff] || '').trim(),
+        dibuat_pada: (row[7 + eOff] || '').trim() || nowIso,
+        diubah_pada: (row[8 + eOff] || '').trim() || nowIso,
       });
     }
+  }
+
+  // Tab Bendahara (opsional pada spreadsheet lama -> null jika belum memiliki header)
+  let bendahara: AkunBendahara[] | null = null;
+  if (bendaharaSheet.length > 0 && (bendaharaSheet[0]?.[0] || '').toLowerCase().includes('id bendahara')) {
+    bendahara = [];
+    const bndRows = bendaharaSheet.slice(1);
+    for (let i = 0; i < bndRows.length; i++) {
+      const row = bndRows[i];
+      const namaKelas = (row[1] || '').trim();
+      const namaBendahara = (row[2] || '').trim();
+      if (!namaKelas || !namaBendahara) continue;
+      const statusRaw = (row[3] || 'Aktif').trim().toLowerCase();
+      bendahara.push({
+        id: (row[0] || '').trim() || `bnd_sheet_${i + 1}`,
+        nama_kelas: namaKelas,
+        nama_bendahara: namaBendahara,
+        pin_hash: '', // PIN selalu dipertahankan/diatur lokal di perangkat
+        aktif: statusRaw !== 'nonaktif' && statusRaw !== 'false',
+        dibuat_pada: (row[5] || '').trim() || nowIso,
+        diubah_pada: (row[6] || '').trim() || nowIso,
+      });
+    }
+  }
+
+  // Tab Pengaturan (Profil kelas & tarif nominal iuran)
+  let pengaturan: PengaturanIuran[] | null = null;
+  let profilPatch: { nama_kelas?: string; nama_bendahara?: string } | null = null;
+  if (pengaturanSheet.length > 0) {
+    const patch: { nama_kelas?: string; nama_bendahara?: string } = {};
+    for (const row of pengaturanSheet) {
+      const key = (row[0] || '').trim().toLowerCase();
+      const val = (row[1] || '').trim();
+      if (key === 'nama kelas utama' && val) patch.nama_kelas = val;
+      if (key === 'nama penanggung jawab / admin' && val) patch.nama_bendahara = val;
+    }
+    if (patch.nama_kelas || patch.nama_bendahara) {
+      profilPatch = patch;
+    }
+
+    const cfgHeaderIdx = pengaturanSheet.findIndex((row) =>
+      (row[0] || '').toLowerCase().includes('id pengaturan')
+    );
+    if (cfgHeaderIdx >= 0) {
+      const parsedCfg: PengaturanIuran[] = [];
+      const cfgRows = pengaturanSheet.slice(cfgHeaderIdx + 1);
+      for (let i = 0; i < cfgRows.length; i++) {
+        const row = cfgRows[i];
+        const rawDate = (row[1] || '').trim();
+        const nominalNum = Number(String(row[2] || '0').replace(/[^0-9.-]/g, ''));
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate) || !Number.isFinite(nominalNum) || nominalNum <= 0) {
+          continue;
+        }
+        parsedCfg.push({
+          id: (row[0] || '').trim() || `cfg_sheet_${i + 1}`,
+          berlaku_mulai: rawDate,
+          nominal_iuran: Math.round(nominalNum),
+        });
+      }
+      if (parsedCfg.length > 0) {
+        pengaturan = parsedCfg;
+      }
+    }
+  }
+
+  // Tab Riwayat
+  let riwayat: RiwayatLog[] | null = null;
+  if (riwayatSheet.length > 0 && (riwayatSheet[0]?.[0] || '').toLowerCase().includes('id log')) {
+    const parsedLogs: RiwayatLog[] = [];
+    for (let i = 1; i < riwayatSheet.length; i++) {
+      const row = riwayatSheet[i];
+      const aksi = (row[2] || '').trim();
+      if (!aksi) continue;
+      parsedLogs.push({
+        id: (row[0] || '').trim() || `log_sheet_${i}`,
+        waktu: (row[1] || '').trim() || nowIso,
+        aksi,
+        detail: (row[3] || '').trim(),
+        pelaku: (row[4] || '').trim() || 'Bendahara',
+      });
+    }
+    riwayat = parsedLogs.slice(0, 150);
   }
 
   return {
@@ -609,5 +802,9 @@ export async function loadDatabaseFromSheets(
     siswa,
     pembayaran,
     pengeluaran,
+    bendahara,
+    pengaturan,
+    profilPatch,
+    riwayat,
   };
 }

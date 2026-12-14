@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -18,6 +19,7 @@ import {
   getCurrentMonthString,
   shiftMonth,
 } from '../utils/dateAndFormat';
+import { paginateItems, PaginationBar } from './PaginationBar';
 
 interface RekapBulananTabProps {
   selectedMonth: string;
@@ -38,8 +40,14 @@ export function RekapBulananTab({
   onEditCell,
   onNotify,
 }: RekapBulananTabProps) {
+  const [page, setPage] = useState(1);
   const currentMonth = getCurrentMonthString();
   const isCurrentMonth = selectedMonth === currentMonth;
+
+  const { pageItems: pagedMatriksSiswa, safePage } = useMemo(
+    () => paginateItems(rekap.matriksSiswa, page),
+    [rekap.matriksSiswa, page]
+  );
 
   const maxChartVal = Math.max(
     1,
@@ -222,8 +230,8 @@ export function RekapBulananTab({
               {formatRupiah(rekap.totalTunggakan)}
             </p>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              {rekap.topTunggakan.length > 0
-                ? `${rekap.topTunggakan.length} siswa masih menunggak`
+              {rekap.jumlahSiswaMenunggak > 0
+                ? `${rekap.jumlahSiswaMenunggak} siswa masih menunggak`
                 : 'Tidak ada tunggakan bulan ini'}
             </p>
           </div>
@@ -455,7 +463,7 @@ export function RekapBulananTab({
               </thead>
 
               <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800 text-xs sm:text-sm">
-                {rekap.matriksSiswa.map((row) => (
+                {pagedMatriksSiswa.map((row) => (
                   <tr
                     key={row.siswa.id}
                     className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors"
@@ -563,6 +571,12 @@ export function RekapBulananTab({
                 </tr>
               </tfoot>
             </table>
+            <PaginationBar
+              currentPage={safePage}
+              totalItems={rekap.matriksSiswa.length}
+              onPageChange={setPage}
+              itemLabel="siswa"
+            />
           </div>
         )}
       </div>

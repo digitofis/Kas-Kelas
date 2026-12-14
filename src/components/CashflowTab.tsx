@@ -27,7 +27,11 @@ import {
   getCurrentMonthString,
   getTodayString,
 } from '../utils/dateAndFormat';
-import { calculateCashflowTotals } from '../utils/calculations';
+import {
+  calculateCashflowTotals,
+  calculateMonthlyCashflowSummary,
+} from '../utils/calculations';
+import { paginateItems, PaginationBar } from './PaginationBar';
 
 interface CashflowTabProps {
   pembayaranList: Pembayaran[];
@@ -35,7 +39,11 @@ interface CashflowTabProps {
   siswaList: Siswa[];
   namaKelas: string;
   namaBendahara: string;
+  lockedKelas: string | null;
+  defaultKelas: string;
+  availableClasses: string[];
   onAddPengeluaran: (payload: {
+    kelas: string;
     tanggal: string;
     keterangan: string;
     kategori: KategoriPengeluaran;
@@ -46,6 +54,7 @@ interface CashflowTabProps {
   onUpdatePengeluaran: (
     id: string,
     payload: {
+      kelas: string;
       tanggal: string;
       keterangan: string;
       kategori: KategoriPengeluaran;
@@ -75,6 +84,9 @@ export function CashflowTab({
   siswaList,
   namaKelas,
   namaBendahara,
+  lockedKelas,
+  defaultKelas,
+  availableClasses,
   onAddPengeluaran,
   onUpdatePengeluaran,
   onDeletePengeluaran,
@@ -85,10 +97,13 @@ export function CashflowTab({
   const [kategoriFilter, setKategoriFilter] = useState<'semua' | KategoriPengeluaran>('semua');
   const [mutasiFilter, setMutasiFilter] = useState<'semua' | 'masuk' | 'keluar'>('semua');
   const [search, setSearch] = useState('');
+  const [pengeluaranPage, setPengeluaranPage] = useState(1);
+  const [mutasiPage, setMutasiPage] = useState(1);
 
   // Modal Tambah / Edit Pengeluaran
   const [formOpen, setFormOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<Pengeluaran | null>(null);
+  const [kelasInput, setKelasInput] = useState(lockedKelas || defaultKelas);
   const [tanggal, setTanggal] = useState(getTodayString());
   const [keterangan, setKeterangan] = useState('');
   const [kategori, setKategori] = useState<KategoriPengeluaran>('Perlengkapan Kelas');
@@ -110,14 +125,11 @@ export function CashflowTab({
       pembayaranList,
       pengeluaranList
     );
-
-    const pemasukanBulanIni = pembayaranList
-      .filter((p) => (p.tanggal_bayar || '').startsWith(currentMonth))
-      .reduce((sum, p) => sum + Math.max(0, p.jumlah), 0);
-
-    const pengeluaranBulanIni = pengeluaranList
-      .filter((e) => (e.tanggal || '').startsWith(currentMonth))
-      .reduce((sum, e) => sum + Math.max(0, e.jumlah), 0);
+    const bulanIni = calculateMonthlyCashflowSummary(
+      currentMonth,
+      pembayaranList,
+      pengeluaranList
+    );
 
     const rasioTerpakai =
       totalPemasukan > 0
@@ -130,8 +142,8 @@ export function CashflowTab({
       totalPemasukan,
       totalPengeluaran,
       balance,
-      pemasukanBulanIni,
-      pengeluaranBulanIni,
+      pemasukanBulanIni: bulanIni.pemasukanBulan,
+      pengeluaranBulanIni: bulanIni.pengeluaranBulan,
       rasioTerpakai,
     };
   }, [pembayaranList, pengeluaranList, currentMonth]);
@@ -166,6 +178,7 @@ export function CashflowTab({
         if (!q) return true;
         return (
           item.keterangan.toLowerCase().includes(q) ||
+          (item.kelas || '').toLowerCase().includes(q) ||
           item.kategori.toLowerCase().includes(q) ||
           item.penanggung_jawab.toLowerCase().includes(q) ||
           item.catatan.toLowerCase().includes(q)
@@ -185,18 +198,16 @@ export function CashflowTab({
 
   // Ringkasan pengeluaran per kategori (berdasarkan bulan terpilih)
   const { ringkasanKategori, totalKategoriPeriode } = useMemo(() => {
-    const map = new Map<KategoriPengeluaran, number>();
-    let totalAll = 0;
-    for (const item of pengeluaranList) {
-      if (selectedMonth !== 'semua' && !item.tanggal.startsWith(selectedMonth)) continue;
-      map.set(item.kategori, (map.get(item.kategori) || 0) + item.jumlah);
-      totalAll += item.jumlah;
-    }
-    const items = Array.from(map.entries())
-      .map(([kat, total]) => ({ kategori: kat, total }))
-      .sort((a, b) => b.total - a.total);
-    return { ringkasanKategori: items, totalKategoriPeriode: totalAll };
-  }, [pengeluaranList, selectedMonth]);
+    const summary = calculateMonthlyCashflowSummary(
+      selectedMonth,
+      pembayaranList,
+      pengeluaranList
+    );
+    return {
+      ringkasanKategori: summary.pengeluaranPerKategori,
+      totalKategoriPeriode: summary.pengeluaranBulan,
+    };
+  }, [pembayaranList, pengeluaranList, selectedMonth]);
 
   // Mutasi kas kronologis (running balance dihitung dari transaksi paling awal ke terbaru)
   const mutasiKas = useMemo(() => {
@@ -219,11 +230,12 @@ export function CashflowTab({
     }
 
     for (const e of pengeluaranList) {
+      const kelasTag = !lockedKelas && e.kelas ? ` (${e.kelas})` : '';
       raw.push({
         id: `out_${e.id}`,
         tanggal: e.tanggal,
         jenis: 'keluar',
-        judul: e.keterangan,
+        judul: `${e.keterangan}${kelasTag}`,
         detail: `${e.kategori}${e.penanggung_jawab ? ` · PJ: ${e.penanggung_jawab}` : ''}${e.catatan ? ` · ${e.catatan}` : ''}`,
         jumlah: e.jumlah,
         sortKey: `${e.tanggal}_1_${e.dibuat_pada}`,
@@ -256,10 +268,21 @@ export function CashflowTab({
           row.detail.toLowerCase().includes(q)
         );
       });
-  }, [pembayaranList, pengeluaranList, siswaMap, selectedMonth, mutasiFilter, search]);
+  }, [pembayaranList, pengeluaranList, siswaMap, lockedKelas, selectedMonth, mutasiFilter, search]);
+
+  const { pageItems: pagedPengeluaran, safePage: safePengeluaranPage } = useMemo(
+    () => paginateItems(filteredPengeluaran, pengeluaranPage),
+    [filteredPengeluaran, pengeluaranPage]
+  );
+
+  const { pageItems: pagedMutasi, safePage: safeMutasiPage } = useMemo(
+    () => paginateItems(mutasiKas, mutasiPage),
+    [mutasiKas, mutasiPage]
+  );
 
   const openAddModal = () => {
     setEditingItem(null);
+    setKelasInput(lockedKelas || defaultKelas);
     setTanggal(getTodayString());
     setKeterangan('');
     setKategori('Perlengkapan Kelas');
@@ -272,6 +295,7 @@ export function CashflowTab({
 
   const openEditModal = (item: Pengeluaran) => {
     setEditingItem(item);
+    setKelasInput(lockedKelas || item.kelas || defaultKelas);
     setTanggal(item.tanggal);
     setKeterangan(item.keterangan);
     setKategori(item.kategori);
@@ -295,6 +319,7 @@ export function CashflowTab({
   const handleSubmitForm = (e: React.FormEvent) => {
     e.preventDefault();
     const payload = {
+      kelas: lockedKelas || kelasInput.trim() || defaultKelas,
       tanggal: tanggal || getTodayString(),
       keterangan: keterangan.trim(),
       kategori,
@@ -321,9 +346,10 @@ export function CashflowTab({
       ['Total Pengeluaran (Rp)', totals.totalPengeluaran],
       ['Balance / Saldo Kas (Rp)', totals.balance],
       [],
-      ['Tanggal', 'Keterangan', 'Kategori', 'Jumlah (Rp)', 'Penanggung Jawab', 'Catatan'],
+      ['Tanggal', 'Kelas', 'Keterangan', 'Kategori', 'Jumlah (Rp)', 'Penanggung Jawab', 'Catatan'],
       ...filteredPengeluaran.map((item) => [
         item.tanggal,
+        item.kelas || namaKelas,
         item.keterangan,
         item.kategori,
         item.jumlah,
@@ -468,31 +494,25 @@ export function CashflowTab({
             </span>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2.5">
-            {ringkasanKategori.map((row) => {
-              const pct =
-                totalKategoriPeriode > 0
-                  ? Math.round((row.total / totalKategoriPeriode) * 100)
-                  : 0;
-              return (
-                <div key={row.kategori} className="space-y-1">
-                  <div className="flex items-baseline justify-between gap-2 text-xs">
-                    <span className="text-slate-700 dark:text-slate-300 font-medium truncate">
-                      {row.kategori}
-                    </span>
-                    <span className="font-mono text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
-                      {formatRupiah(row.total)}{' '}
-                      <span className="text-slate-400 dark:text-slate-500">({pct}%)</span>
-                    </span>
-                  </div>
-                  <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-slate-700 dark:bg-slate-300"
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
+            {ringkasanKategori.map((row) => (
+              <div key={row.kategori} className="space-y-1">
+                <div className="flex items-baseline justify-between gap-2 text-xs">
+                  <span className="text-slate-700 dark:text-slate-300 font-medium truncate">
+                    {row.kategori}
+                  </span>
+                  <span className="font-mono text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
+                    {formatRupiah(row.jumlah)}{' '}
+                    <span className="text-slate-400 dark:text-slate-500">({row.persen}%)</span>
+                  </span>
                 </div>
-              );
-            })}
+                <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-slate-700 dark:bg-slate-300"
+                    style={{ width: `${row.persen}%` }}
+                  />
+                </div>
+              </div>
+            ))}
           </div>
         </section>
       )}
@@ -528,7 +548,11 @@ export function CashflowTab({
           <select
             aria-label="Filter bulan"
             value={selectedMonth}
-            onChange={(e) => setSelectedMonth(e.target.value)}
+            onChange={(e) => {
+              setSelectedMonth(e.target.value);
+              setPengeluaranPage(1);
+              setMutasiPage(1);
+            }}
             className="min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-600"
           >
             <option value="semua">Semua Bulan</option>
@@ -543,9 +567,10 @@ export function CashflowTab({
             <select
               aria-label="Filter kategori pengeluaran"
               value={kategoriFilter}
-              onChange={(e) =>
-                setKategoriFilter(e.target.value as 'semua' | KategoriPengeluaran)
-              }
+              onChange={(e) => {
+                setKategoriFilter(e.target.value as 'semua' | KategoriPengeluaran);
+                setPengeluaranPage(1);
+              }}
               className="min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-600"
             >
               <option value="semua">Semua Kategori</option>
@@ -559,9 +584,10 @@ export function CashflowTab({
             <select
               aria-label="Filter jenis mutasi"
               value={mutasiFilter}
-              onChange={(e) =>
-                setMutasiFilter(e.target.value as 'semua' | 'masuk' | 'keluar')
-              }
+              onChange={(e) => {
+                setMutasiFilter(e.target.value as 'semua' | 'masuk' | 'keluar');
+                setMutasiPage(1);
+              }}
               className="min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-600"
             >
               <option value="semua">Masuk & Keluar</option>
@@ -576,7 +602,11 @@ export function CashflowTab({
           <input
             type="search"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPengeluaranPage(1);
+              setMutasiPage(1);
+            }}
             placeholder={
               subView === 'pengeluaran'
                 ? 'Cari keterangan, kategori, PJ...'
@@ -616,7 +646,7 @@ export function CashflowTab({
           ) : (
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
               <div className="divide-y divide-slate-200/80 dark:divide-slate-800">
-                {filteredPengeluaran.map((item) => (
+                {pagedPengeluaran.map((item) => (
                   <div
                     key={item.id}
                     className="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
@@ -631,6 +661,14 @@ export function CashflowTab({
                         <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
                           {formatTanggalSingkat(item.tanggal)}
                         </span>
+                        {!lockedKelas && item.kelas && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono font-medium text-teal-700 dark:text-teal-400">
+                              {item.kelas}
+                            </span>
+                          </>
+                        )}
                         <span aria-hidden="true">·</span>
                         <span className="font-medium text-slate-700 dark:text-slate-300">
                           {item.kategori}
@@ -678,10 +716,17 @@ export function CashflowTab({
                 ))}
               </div>
 
+              <PaginationBar
+                currentPage={safePengeluaranPage}
+                totalItems={filteredPengeluaran.length}
+                onPageChange={setPengeluaranPage}
+                itemLabel="pengeluaran"
+              />
+
               {/* Footer subtotal */}
               <div className="px-4 sm:px-5 py-3 bg-slate-50 dark:bg-slate-950/50 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs sm:text-sm">
                 <span className="text-slate-600 dark:text-slate-400 tabular-nums">
-                  Menampilkan {filteredPengeluaran.length} catatan pengeluaran
+                  Total {filteredPengeluaran.length} catatan pengeluaran
                 </span>
                 <span className="font-mono font-bold text-rose-700 dark:text-rose-400 tabular-nums">
                   Total: -{formatRupiah(totalPengeluaranTerfilter)}
@@ -711,7 +756,7 @@ export function CashflowTab({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800 text-sm">
-                  {mutasiKas.map((row) => (
+                  {pagedMutasi.map((row) => (
                     <tr
                       key={row.id}
                       className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
@@ -763,6 +808,12 @@ export function CashflowTab({
                   ))}
                 </tbody>
               </table>
+              <PaginationBar
+                currentPage={safeMutasiPage}
+                totalItems={mutasiKas.length}
+                onPageChange={setMutasiPage}
+                itemLabel="mutasi kas"
+              />
             </div>
           )}
         </div>
@@ -892,7 +943,39 @@ export function CashflowTab({
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label
+                    htmlFor="exp-kelas"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                  >
+                    Kelas {lockedKelas ? '(Terkunci)' : ''}
+                  </label>
+                  <input
+                    id="exp-kelas"
+                    type="text"
+                    list={!lockedKelas ? 'exp-kelas-options' : undefined}
+                    readOnly={Boolean(lockedKelas)}
+                    value={lockedKelas || kelasInput}
+                    onChange={(e) => {
+                      if (!lockedKelas) setKelasInput(e.target.value);
+                    }}
+                    placeholder="Contoh: 8E"
+                    className={`w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-600 ${
+                      lockedKelas
+                        ? 'bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 cursor-not-allowed'
+                        : 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100'
+                    }`}
+                  />
+                  {!lockedKelas && availableClasses.length > 0 && (
+                    <datalist id="exp-kelas-options">
+                      {availableClasses.map((cls) => (
+                        <option key={cls} value={cls} />
+                      ))}
+                    </datalist>
+                  )}
+                </div>
+
                 <div>
                   <label
                     htmlFor="exp-kategori"
@@ -919,14 +1002,14 @@ export function CashflowTab({
                     htmlFor="exp-pj"
                     className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
                   >
-                    Penanggung Jawab (Opsional)
+                    Penanggung Jawab
                   </label>
                   <input
                     id="exp-pj"
                     type="text"
                     value={penanggungJawab}
                     onChange={(e) => setPenanggungJawab(e.target.value)}
-                    placeholder="Contoh: Ibu Ratna"
+                    placeholder="Nama penanggung jawab"
                     className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-teal-600/30 focus:border-teal-600"
                   />
                 </div>

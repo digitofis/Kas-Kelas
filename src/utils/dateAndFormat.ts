@@ -104,11 +104,19 @@ export function getMondayOfDate(input: string | Date): string {
   return toDateString(d);
 }
 
+const sundayCache = new Map<string, string>();
+const mondaysInMonthCache = new Map<string, string[]>();
+const crossMonthCache = new Map<string, boolean>();
+
 /** Mengembalikan tanggal hari Minggu (YYYY-MM-DD) dari tanggal Senin */
 export function getSundayOfMonday(mondayStr: string): string {
+  const cached = sundayCache.get(mondayStr);
+  if (cached) return cached;
   const d = parseLocalDate(mondayStr);
   d.setDate(d.getDate() + 6);
-  return toDateString(d);
+  const res = toDateString(d);
+  if (sundayCache.size < 400) sundayCache.set(mondayStr, res);
+  return res;
 }
 
 /** Menggeser tanggal sebanyak N hari */
@@ -128,6 +136,8 @@ export function addWeeks(mondayStr: string, weeks: number): string {
  * Setiap bulan kalender memiliki 4 atau 5 hari Senin (Minggu ke-1 s.d. ke-4/ke-5).
  */
 export function getMondaysInMonth(tahunBulan: string): string[] {
+  const cached = mondaysInMonthCache.get(tahunBulan);
+  if (cached) return cached;
   const [year, month] = tahunBulan.split('-').map(Number);
   const daysInMonth = new Date(year, month, 0).getDate();
   const mondays: string[] = [];
@@ -138,13 +148,18 @@ export function getMondaysInMonth(tahunBulan: string): string[] {
       mondays.push(toDateString(d));
     }
   }
+  if (mondaysInMonthCache.size < 120) mondaysInMonthCache.set(tahunBulan, mondays);
   return mondays;
 }
 
 /** Mengecek apakah sebuah minggu (Senin–Minggu) melewati batas dua bulan berbeda */
 export function isCrossMonthWeek(mondayStr: string): boolean {
+  const cached = crossMonthCache.get(mondayStr);
+  if (cached !== undefined) return cached;
   const sundayStr = getSundayOfMonday(mondayStr);
-  return mondayStr.slice(0, 7) !== sundayStr.slice(0, 7);
+  const res = mondayStr.slice(0, 7) !== sundayStr.slice(0, 7);
+  if (crossMonthCache.size < 400) crossMonthCache.set(mondayStr, res);
+  return res;
 }
 
 /** Mengembalikan YYYY-MM bulan sebelumnya atau sesudahnya */
@@ -222,10 +237,17 @@ export function downloadTextFile(filename: string, content: string, mimeType: st
   URL.revokeObjectURL(url);
 }
 
-/** Escape satu sel CSV agar aman dibuka di Excel */
-export function escapeCsvCell(value: string | number): string {
-  const str = String(value);
-  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+/** Escape satu sel CSV agar aman dibuka di Excel dan bebas injeksi formula */
+function escapeCsvCell(value: string | number): string {
+  let str = String(value);
+  if (
+    typeof value === 'string' &&
+    /^[=+\-@\t\r]/.test(str) &&
+    !/^-(?:Rp\s)?\d[\d.,]*$/.test(str)
+  ) {
+    str = `'${str}`;
+  }
+  if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;
@@ -242,4 +264,19 @@ export function buildCsvContent(rows: (string | number)[][]): string {
 /** Membuat ID unik sederhana */
 export function createId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/** Menormalisasi nama kelas untuk perbandingan yang konsisten (case-insensitive & trim spasi) */
+export function normalizeClassName(kelas: string | null | undefined): string {
+  return (kelas || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/** Mengecek apakah dua nama kelas merujuk pada kelas yang sama */
+export function isSameClass(
+  a: string | null | undefined,
+  b: string | null | undefined
+): boolean {
+  const na = normalizeClassName(a);
+  const nb = normalizeClassName(b);
+  return na.length > 0 && na === nb;
 }
